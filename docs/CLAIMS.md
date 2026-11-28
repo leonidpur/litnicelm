@@ -133,7 +133,7 @@ locked-clock publication run; each lists its evidence.
 - **Training equivalence:** every row's final training loss is within 0.02
   of LitniceLM's (same repeat and precision). Observed: at most 0.0046;
   LitniceLM 3.6207–3.6212, PyTorch 3.6171–3.6179 in both precisions.
-- **Evidence:** [`run_180749_results.json`](run_180749_results.json): spec,
+- **Evidence:** [`run_180749_results.json`](../evidence/run_180749_results.json): spec,
   environment with versions, `git_commit` d01241e and `git_dirty: false`,
   and every measured row. The per-process logs and PyTorch request files are
   kept outside the repository with the raw benchmark data.

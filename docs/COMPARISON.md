@@ -51,7 +51,7 @@ hard-coded `SPEC` in `tools/vs_bench/run.py`; there is intentionally no CLI.
 One locked-clock run (`run_180749`, 2026-11-23) measured every LitniceLM
 variant and every PyTorch mode in the same session: 3 processes each, 214
 optimizer steps of 4,096 tokens per process. Results, spec and environment:
-[`run_180749_results.json`](run_180749_results.json). Claims C6–C10 in
+[`run_180749_results.json`](../evidence/run_180749_results.json). Claims C6–C10 in
 [CLAIMS.md](CLAIMS.md).
 
 | precision | engine | variant | loss read | tokens/s | range (3 processes) | vs best compiled PyTorch | vs best eager PyTorch | MFU |
