@@ -76,11 +76,19 @@ open: training and validation logits (deliberately not changed).
   untimed, and decodes through a KV cache. Still built once per new prompt
   length: one SDPA graph (prefill), and past the context every step
   re-prefills (no rolling cache yet).
-- **CPU `copy` handles strided views only at rank 2.** `DefaultCpuBackend::copy`
-  falls back to a `dims[0] x dims[1]` loop for non-contiguous views, so a
-  strided rank-3 view (e.g. `[1, S, D]` columns of qkv) is copied wrongly with
-  no error; CUDA copies such views correctly. `KvCacheAttention` passes rank-2
-  views to stay clear of it (found 2026-11-26).
+- ~~**CPU `copy` handles strided views only at rank 2.**~~ Done 2026-11-26:
+  any rank and dtype, via `view_geometry`; backend_ops strided rank-3/4 cases.
+- **CUDA `copy` assumes evenly spaced rows.** `copy_tensor_2d` treats any
+  rank >= 2 view as `rows x cols` with the rank-2 axis stride as pitch, so a
+  rank-3 view sliced on axis 1 (`[B, s<S, D]` of a `[B, S, D]` buffer, B > 1)
+  is copied wrongly with no error. The backend_ops "axis-1 slices" copy cases
+  fail on cuBLAS (found 2026-11-26). By reading, no current caller passes one
+  (training views are dense; inference has B = 1).
+- **`train_infer_e2e` bf16_mixed resume tolerance.** The fresh run and the
+  resume run's first leg are separate nondeterministic trajectories (CUDA
+  atomics, amplified by BF16), so |resume - fresh| measures run-to-run spread,
+  not resume correctness; bf16_mixed_rope reached 0.0102 > TOL_RESUME 0.008
+  (2026-11-26).
 - **`reference_torch.py` can't read the val loss from a hand-written model card.**
   It looks for the exporter's `| best val loss | …` row; the TinyStories card
   (2026-11-25) labels it differently, so the comparison needs `--litnicelm-loss`.

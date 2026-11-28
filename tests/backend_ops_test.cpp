@@ -252,6 +252,90 @@ using Scalars = std::vector<double>;
 constexpr double kExact = 1e-6;   // elementwise: same arithmetic per element
 constexpr double kReduce = 1e-5;  // reductions, GEMMs, atomics: order differs
 
+// Host oracle for copy: walks both views' multi-indices in row-major order
+// with their own strides, independent of view_geometry and of any backend.
+void naive_copy(const TensorView &src, TensorView &dst) {
+  const size_t elem = dtype_size(src.dtype());
+  std::vector<int64_t> si(src.rank(), 0);
+  std::vector<int64_t> di(dst.rank(), 0);
+  const auto advance = [](const TensorView &v, std::vector<int64_t> &idx) {
+    for (size_t axis = idx.size(); axis-- > 0;) {
+      if (++idx[axis] < v.dim(axis)) {
+        return;
+      }
+      idx[axis] = 0;
+    }
+  };
+  const auto offset = [](const TensorView &v, const std::vector<int64_t> &idx) {
+    int64_t off = 0;
+    for (size_t axis = 0; axis < idx.size(); ++axis) {
+      off += idx[axis] * v.stride_bytes(axis);
+    }
+    return off;
+  };
+  for (uint64_t n = 0; n < src.numel(); ++n) {
+    std::memcpy(static_cast<uint8_t *>(dst.data()) + offset(dst, di),
+                static_cast<const uint8_t *>(src.data()) + offset(src, si), elem);
+    advance(src, si);
+    advance(dst, di);
+  }
+}
+
+// Strided copies of rank 3 and 4, F32 and BF16: column slices (evenly
+// spaced rows), axis-1 slices (rows not evenly spaced), both, and strided to
+// dense. The whole destination is compared, so writes outside the view fail.
+// The reference is naive_copy, not DefaultCpuBackend.
+void add_strided_copy_cases(std::vector<OpCase> &cases) {
+  using Pick = std::function<TensorView(const TensorView &)>;
+  struct Layout {
+    const char *name;
+    Shape src_shape;
+    Shape dst_shape;
+    Pick src;
+    Pick dst;
+  };
+  const std::vector<Layout> layouts = {
+      {"rank-3 column slices", Shape{3, 17, 120}, Shape{3, 17, 120},
+       [](const TensorView &t) { return t.subcols(80, 40); },
+       [](const TensorView &t) { return t.subcols(40, 40); }},
+      {"rank-3 axis-1 slices (uneven row spacing)", Shape{3, 17, 40}, Shape{3, 17, 40},
+       [](const TensorView &t) { return t.slice(1, 4, 9); },
+       [](const TensorView &t) { return t.slice(1, 2, 9); }},
+      {"rank-3 axis-1 and column slices", Shape{3, 17, 120}, Shape{3, 13, 96},
+       [](const TensorView &t) { return t.slice(1, 3, 11).subcols(70, 33); },
+       [](const TensorView &t) { return t.slice(1, 1, 11).subcols(50, 33); }},
+      {"rank-3 strided to dense", Shape{3, 17, 120}, Shape{3, 17, 40},
+       [](const TensorView &t) { return t.subcols(80, 40); },
+       [](const TensorView &t) { return t; }},
+      {"rank-4 axis-2 and column slices to dense", Shape{2, 3, 5, 48}, Shape{2, 3, 3, 16},
+       [](const TensorView &t) { return t.slice(2, 1, 3).subcols(8, 16); },
+       [](const TensorView &t) { return t; }},
+  };
+  uint32_t seed = 900;
+  for (const Layout &layout : layouts) {
+    for (DType dtype : {DType::F32, DType::BF16}) {
+      const auto make = [&](Shape shape) {
+        return dtype == DType::BF16 ? random_bf16(shape, seed++) : random_f32(shape, seed++);
+      };
+      const Pick src = layout.src;
+      const Pick dst = layout.dst;
+      cases.push_back({std::string("copy ") + layout.name + " " + dtype_name(dtype),
+                       {make(layout.src_shape), make(layout.dst_shape)},
+                       [src, dst](DeviceBackend &b, Views &v) {
+                         TensorView out = dst(v[1]);
+                         b.copy(src(v[0]), out);
+                         return Scalars{};
+                       },
+                       {1}, 0.0, 0.0,
+                       [src, dst](DeviceBackend &, Views &v) {
+                         TensorView out = dst(v[1]);
+                         naive_copy(src(v[0]), out);
+                         return Scalars{};
+                       }});
+    }
+  }
+}
+
 // Shapes: 37 rows x 70 cols for matrices; [3, 17, 40] for activations.
 std::vector<OpCase> op_cases() {
   const Shape mat{37, 70};
@@ -262,6 +346,7 @@ std::vector<OpCase> op_cases() {
   cases.push_back({"copy", {random_f32(mat, 1), random_f32(mat, 2)},
                    [](DeviceBackend &b, Views &v) { b.copy(v[0], v[1]); return Scalars{}; },
                    {1}, 0.0, 0.0});
+  add_strided_copy_cases(cases);
   {
     HostTensor src = random_f32(mat, 120, -100.0f, 100.0f);
     const std::vector<float> special = cast_special_values();

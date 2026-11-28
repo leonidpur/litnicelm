@@ -635,21 +635,38 @@ void DefaultCpuBackend::copy_device2host(void *dst, const void *src, uint64_t by
   std::memcpy(dst, src, static_cast<size_t>(bytes));
 }
 
+// Any rank, any dtype, any strides: both views are walked in row-major
+// element order. Rows (the last axis) are copied as one block when both
+// views have the same, dense last axis; otherwise element by element.
 void DefaultCpuBackend::copy(const TensorView &src, TensorView &dst) {
-  if (src.is_contiguous() && dst.is_contiguous() && src.dtype() == DType::F32 &&
-      dst.dtype() == DType::F32) {
-    const uint64_t n = src.numel();
-    checker().check(CheckKind::Contract, n == dst.numel(),
-                    "DefaultCpuBackend copy", "numel mismatch");
+  const char *who = "DefaultCpuBackend copy";
+  checker().check(CheckKind::Contract, src.dtype() == dst.dtype(), who,
+                  "dtype mismatch");
+  checker().check(CheckKind::Contract, src.numel() == dst.numel(), who,
+                  "numel mismatch");
+  if (src.numel() == 0) {
+    return;
+  }
+  if (src.is_contiguous() && dst.is_contiguous()) {
     std::memcpy(dst.data(), src.data(), static_cast<size_t>(src.bytes()));
     return;
   }
-  const int64_t row_count = src.shape().dim(0);
-  const int64_t col_count = src.shape().dim(1);
-  for (int64_t r = 0; r < row_count; ++r) {
-    for (int64_t c = 0; c < col_count; ++c) {
-      CpuMemOperations::store_f32(dst, r, c, CpuMemOperations::load_f32(src, r, c));
-    }
+  const int64_t elem = static_cast<int64_t>(dtype_size(src.dtype()));
+  const auto dense_last = [elem](const TensorView &v) {
+    return v.rank() >= 1 && v.stride_bytes(v.rank() - 1) == elem;
+  };
+  const bool by_rows = dense_last(src) && dense_last(dst) &&
+                       src.dim(src.rank() - 1) == dst.dim(dst.rank() - 1);
+  const size_t suffix = by_rows ? 1 : 0;
+  const size_t block_bytes = static_cast<size_t>(
+      by_rows ? src.dim(src.rank() - 1) * elem : elem);
+  const uint64_t blocks = view_geometry::prefix_count(src, suffix);
+  const auto *src_base = static_cast<const uint8_t *>(src.data());
+  auto *dst_base = static_cast<uint8_t *>(dst.data());
+  for (uint64_t b = 0; b < blocks; ++b) {
+    std::memcpy(dst_base + view_geometry::prefix_byte_offset(dst, b, suffix),
+                src_base + view_geometry::prefix_byte_offset(src, b, suffix),
+                block_bytes);
   }
 }
 
