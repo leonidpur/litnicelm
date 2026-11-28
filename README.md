@@ -240,17 +240,22 @@ when they are useful for smoke tests or examples. Larger corpora, generated
 tokenizer artifacts, tokenized `.bin` datasets, checkpoints, and journals should
 stay outside git unless there is a deliberate reason to publish them.
 
-The checked-in configs currently reference local paths under
-`/mnt/ext_ssd/litnicelm/data`. That is a local storage choice: training data and
+The checked-in configs write their paths as
+`${LITNICELM_WORK_ROOT}/<project>/...`, one folder per corpus family (for
+example `doyle/`, `synthetic/`), with checkpoints under
+`<project>/checkpoints/`. That is a local storage choice: training data and
 generated files can be kept on disposable or external storage to avoid wearing
-or filling the primary disk. Other users can either edit the config paths or use
-symlinks from the repository root, for example:
+or filling the primary disk. `${LITNICELM_WORK_ROOT}` is expanded when a config
+is loaded, in the path keys under `paths`, `tokenizer`, `tokenization`,
+`tracking.tensorboard.dir` and `tracking.journal.path`. It is taken from the
+environment variable of the same name and defaults to `/mnt/ext_ssd/litnicelm`;
+other users can point it elsewhere:
 
 ```bash
-ln -s /mnt/ext_ssd/litnicelm/data data
-ln -s /mnt/ext_ssd/litnicelm/checkpoints checkpoints
-ln -s /mnt/ext_ssd/litnicelm/journal journal
+export LITNICELM_WORK_ROOT=$HOME/litnicelm-work
 ```
+
+Absolute paths in configs keep working unchanged.
 
 Machine-specific configs should live under `conf/local/` and remain untracked.
 Committed configs should either use relative paths or clearly document the
@@ -261,7 +266,7 @@ external corpus they expect.
 The Doyle experiment config expects this local corpus:
 
 ```text
-/mnt/ext_ssd/litnicelm/data/c.doyle
+${LITNICELM_WORK_ROOT}/doyle/c.doyle
 ```
 
 That corpus was assembled manually from three Conan Doyle/Sherlock Holmes books
@@ -338,8 +343,9 @@ src/utils/                        CLI parser and command executor
 - Paths inside configs are resolved relative to the current working directory.
   Run commands from the repository root unless you intentionally use absolute
   paths.
-- The checked-in configs reference local datasets under `/mnt/ext_ssd/litnicelm`.
-  Adjust those paths before running them on another machine.
+- The checked-in configs reference local datasets under `${LITNICELM_WORK_ROOT}`
+  (default `/mnt/ext_ssd/litnicelm`). Set the variable, or provide the datasets
+  there, before running them on another machine.
 - Checkpoints and journals are created as configured under `paths`.
 
 ## License and commercial use
