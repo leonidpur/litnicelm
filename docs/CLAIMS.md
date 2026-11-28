@@ -395,3 +395,31 @@ These entries back the model card of
   .venv/bin/python $V/greedy_parity.py $X $V/ts10_fp32_infer.yaml out_fp32.json 200 "Once upon a time" "One day, a little dog named Max" "Lily and Ben went to the park"
   .venv/bin/python $V/greedy_parity.py $X $CFG out_bf16.json 200 "Once upon a time" "One day, a little dog named Max" "Lily and Ben went to the park"
   ```
+
+## C16: Config paths relative to a configurable work root
+
+- **Claim:** In the config path keys (`paths.model_file_latest`,
+  `paths.model_file_best`, `paths.journal_file`, `tokenizer.training_corpus`,
+  `tokenizer.artifacts_dir`, `tokenizer.bpe_vocab_file`,
+  `tokenizer.bpe_merges_file`, `tokenization.input_corpus`,
+  `tokenization.output_binary`, `tracking.tensorboard.dir`,
+  `tracking.journal.path`), `${LITNICELM_WORK_ROOT}` is replaced when the
+  config is loaded by the value of the environment variable of the same name,
+  or by `/mnt/ext_ssd/litnicelm` when it is unset or empty. Absolute paths are
+  unchanged; any other `${...}` in a path key is rejected with its line number.
+  Other keys keep `${...}` verbatim.
+- **Conditions:** Source at the commit being described; configs loaded through
+  `Config::load_from_file`.
+- **Verification basis:** Unit tests of the expansion and a config-level test
+  that loads a checked-in config written with the variable. This is an
+  implementation claim, not a performance claim.
+- **Evidence:** `src/litnicelm_utils/include/litnicelm_utils/path_expander.hpp`,
+  `src/config/config_mapper.cpp`, `tests/config_work_root_test.cpp`,
+  `tests/utils_test.cpp`.
+- **Reproduce:**
+
+  ```bash
+  cmake -S . -B build
+  cmake --build build -j --target litnice_config_work_root_test litnicelm_utils_test
+  ctest --test-dir build -R 'config_work_root|utils' --output-on-failure
+  ```

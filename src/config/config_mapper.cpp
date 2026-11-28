@@ -5,6 +5,7 @@
 #include "config_mapper.hpp"
 
 #include <litnicelm_utils/parse_utils.hpp>
+#include <litnicelm_utils/path_expander.hpp>
 #include <litnicelm_utils/string_utils.hpp>
 #include <litnicelm_utils/log.hpp>
 #include "config_events.hpp"
@@ -802,9 +803,51 @@ bool map_logging_fields(const std::string &key, const std::string &value, Config
   }
   return false;
 }
+
+// Keys whose values are filesystem paths. ${LITNICELM_WORK_ROOT} is expanded
+// in them before mapping, so the config dump and .run sidecars record the
+// absolute path. tokenizer.bpe_corpus_file and tokenizer.bpe_artifacts_dir are
+// the older spellings of training_corpus and artifacts_dir.
+bool is_path_key(const std::string &key) {
+  static const std::unordered_set<std::string> keys = {
+      "paths.model_file_latest",
+      "paths.model_file_best",
+      "paths.journal_file",
+      "tokenizer.training_corpus",
+      "tokenizer.bpe_corpus_file",
+      "tokenizer.artifacts_dir",
+      "tokenizer.bpe_artifacts_dir",
+      "tokenizer.bpe_vocab_file",
+      "tokenizer.bpe_merges_file",
+      "tokenization.input_corpus",
+      "tokenization.output_binary",
+      "tracking.tensorboard.dir",
+      "tracking.journal.path",
+  };
+  return keys.find(key) != keys.end();
+}
+
+std::vector<YamlEntry> expand_path_values(const std::vector<YamlEntry> &entries) {
+  const PathExpander expander = PathExpander::from_environment();
+  std::vector<YamlEntry> out = entries;
+  for (YamlEntry &entry : out) {
+    if (!is_path_key(entry.key)) {
+      continue;
+    }
+    try {
+      entry.value = expander.expand(entry.value);
+    } catch (const std::exception &e) {
+      throw std::runtime_error("Config::load_from_file: line " +
+                               std::to_string(entry.lineno) + ": " + entry.key +
+                               ": " + e.what());
+    }
+  }
+  return out;
+}
 } // namespace
 
-void map_config_entries(const std::vector<YamlEntry> &entries, Config &cfg) {
+void map_config_entries(const std::vector<YamlEntry> &raw_entries, Config &cfg) {
+  const std::vector<YamlEntry> entries = expand_path_values(raw_entries);
   std::unordered_set<std::string> seen;
   for (const auto &entry : entries) {
     const bool mapped =

@@ -283,6 +283,15 @@ add_test(NAME config_yaml_roundtrip
                  ${CMAKE_CURRENT_BINARY_DIR}/config_yaml_test_tmp
                  ${CHECKED_IN_CONFIGS})
 
+# ${LITNICELM_WORK_ROOT} expansion in config path values.
+add_executable(litnice_config_work_root_test tests/config_work_root_test.cpp)
+target_include_directories(litnice_config_work_root_test PRIVATE include)
+target_link_libraries(litnice_config_work_root_test PRIVATE litnice_core)
+add_test(NAME config_work_root
+         COMMAND litnice_config_work_root_test
+                 ${CMAKE_CURRENT_BINARY_DIR}/config_work_root_test_tmp
+                 ${CMAKE_CURRENT_SOURCE_DIR}/conf/char_book_abcdef_cpu.yaml)
+
 # TensorBoard event encoding against published CRC-32C / protobuf vectors.
 add_executable(litnice_tfevents_test tests/tfevents_test.cpp)
 target_include_directories(litnice_tfevents_test PRIVATE

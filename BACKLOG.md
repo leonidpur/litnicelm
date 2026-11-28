@@ -84,3 +84,7 @@ open: training and validation logits (deliberately not changed).
 - **`reference_torch.py` can't read the val loss from a hand-written model card.**
   It looks for the exporter's `| best val loss | …` row; the TinyStories card
   (2026-11-25) labels it differently, so the comparison needs `--litnicelm-loss`.
+- **TensorBoard sink default dir is relative.** `tracking.tensorboard.dir`
+  defaults to `"tensorboard"`, resolved against the working directory, so a
+  config that enables the sink without `dir` writes event files into the repo
+  tree. No checked-in or local config sets the sink today (found 2026-11-27).

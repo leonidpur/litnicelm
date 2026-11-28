@@ -6,7 +6,7 @@
 """Run the hard-coded LitniceLM comparison specification."""
 
 from datetime import date
-from pathlib import Path
+from common.work_root import work_root
 
 from .engines.litnicelm import LitniceLMEngine
 from .engines.torch_engine import TorchEngine
@@ -38,9 +38,8 @@ SPEC = ComparisonSpec(
         d_ff=1024,
         position_encoding="rope",
         corpus_id="conan-doyle-clean-spm512",
-        tokenized_corpus_path=Path(
-            "/mnt/ext_ssd/litnicelm/data/conan-doyle-clean-spm512_tokenized_dataset.bin"
-        ),
+        tokenized_corpus_path=work_root()
+        / "doyle/conan-doyle-clean-spm512_tokenized_dataset.bin",
         seq_len=1024,
         batch_size=1,
         validation_fraction=0.1,
@@ -61,10 +60,9 @@ SPEC = ComparisonSpec(
     ),
     environment=EnvironmentSpec(clock_mhz=1500),
     parity=ParitySettings(
-        export_dir=Path(
-            "/mnt/ext_ssd/litnicelm/doyle/exports/"
-            "doyle_clean_spm512_seq1024_l4_d256_b1_rope_val_cosine_e12_accum4_fp32"
-        ),
+        export_dir=work_root()
+        / "doyle/exports"
+        / "doyle_clean_spm512_seq1024_l4_d256_b1_rope_val_cosine_e12_accum4_fp32",
         precision="fp32",
         tolerance=1e-5,
     ),
@@ -83,7 +81,7 @@ SPEC = ComparisonSpec(
     litnicelm=LitniceLMSettings(),
 )
 
-RAW_LOG_ROOT = Path("/mnt/ext_ssd/litnicelm/bench")
+RAW_LOG_ROOT = work_root() / "bench"
 
 
 def main() -> None:

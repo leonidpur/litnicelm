@@ -9,8 +9,11 @@
 // view_geometry: block counts and byte offsets for every suffix rank of
 // contiguous, column-sliced, column-major and size-1-axis views against a
 // brute-force walk of the index tuples; rank 0; errors.
+// path_expander: ${LITNICELM_WORK_ROOT} expansion, pass-through, trailing
+// slashes on the root, and rejection of other or unterminated variables.
 
 #include <litnicelm_utils/hash_utils.hpp>
+#include <litnicelm_utils/path_expander.hpp>
 #include <litnicelm_utils/view_geometry.hpp>
 
 #include <cstdint>
@@ -152,11 +155,28 @@ void view_geometry_tests() {
          "view_geometry: a zero dimension holds no blocks, and its offsets are rejected");
 }
 
+void path_expander_tests() {
+  const PathExpander e("/work/root/");
+  expect(e.root() == "/work/root", "path_expander: trailing slashes are dropped from the root");
+  expect(PathExpander("/").root() == "/", "path_expander: the root directory stays /");
+  expect(e.expand("${LITNICELM_WORK_ROOT}/doyle/x.ckpt") == "/work/root/doyle/x.ckpt",
+         "path_expander: the variable is replaced by the root");
+  expect(e.expand("/abs/path.bin") == "/abs/path.bin" && e.expand("").empty(),
+         "path_expander: values without a variable pass through unchanged");
+  expect(e.expand("${LITNICELM_WORK_ROOT}/a:${LITNICELM_WORK_ROOT}/b") ==
+             "/work/root/a:/work/root/b",
+         "path_expander: every occurrence is replaced");
+  expect(throws([&] { e.expand("${HOME}/x"); }) &&
+             throws([&] { e.expand("${LITNICELM_WORK_ROOT/x"); }),
+         "path_expander: other and unterminated variables are rejected");
+}
+
 } // namespace
 
 int main() {
   hash_tests();
   view_geometry_tests();
+  path_expander_tests();
   std::cout << (failures == 0 ? "All utils tests passed.\n" : "Utils tests FAILED.\n");
   return failures == 0 ? 0 : 1;
 }
