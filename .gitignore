@@ -19,7 +19,6 @@ out/
 /compile_commands.json
 
 # Editor/runtime noise
-.codex
 .vscode/
 CLAUDE.md
 __pycache__/

@@ -88,3 +88,6 @@ open: training and validation logits (deliberately not changed).
   defaults to `"tensorboard"`, resolved against the working directory, so a
   config that enables the sink without `dir` writes event files into the repo
   tree. No checked-in or local config sets the sink today (found 2026-11-27).
+- **Stale `.gitignore` exceptions.** `!data/README.md` and `!data/abcd.txt`
+  whitelist files that do not exist; `data/local/abc.txt` (try scripts) is
+  the only repo-local data file left (found 2026-11-27).
