@@ -21,6 +21,7 @@ and c_fc weights are [in, out] (used as x @ W), lm_head.weight is
 
 import json
 import math
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +29,10 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import yaml
+
+# tools/ on the path for tools/common, however this module is loaded.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common.work_root import expand_config_paths  # noqa: E402
 
 DATASET_MAGIC = 0x4C4E4750  # "LNGP"
 DATASET_HEADER_BYTES = 12   # magic, version, vocab size (u32 each), then u32 tokens
@@ -185,7 +190,9 @@ def load_export(export_dir, device):
 # ---------------------------------------------------------------------------
 
 def read_config(path):
-    return yaml.safe_load(Path(path).read_text())
+    """A run config, with ${LITNICELM_WORK_ROOT} expanded in its path keys
+    as litnicelm expands it (tools/common/work_root.py)."""
+    return expand_config_paths(yaml.safe_load(Path(path).read_text()))
 
 
 def read_tokens(path):

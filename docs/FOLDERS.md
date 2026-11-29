@@ -160,7 +160,9 @@ same prefix.
 ### Python tools
 
 `tools/common/work_root.py` provides `work_root()`, which applies the same
-rule: the variable is required. `tools/vs_bench` writes its raw logs and
+rule: the variable is required. Its `expand_config_paths()` expands
+`${LITNICELM_WORK_ROOT}` in the same run-config keys as the program; the
+PyTorch tools in `tools/litnicelm_vs_pytorch/` read run configs through it. `tools/vs_bench` writes its raw logs and
 results to `<work root>/bench/<YYYY-MM-DD>/` and runs `litnicelm` from the
 repository root, where `conf/logging.yaml` is found.
 
