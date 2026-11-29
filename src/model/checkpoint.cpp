@@ -11,6 +11,7 @@
 #include "model_events.hpp"
 
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
@@ -41,6 +42,9 @@ struct CkptHeaderV6 {
   uint32_t d_ff = 0;
   uint32_t vocab_size = 0;
   uint32_t max_seq_len = 0;
+  // Explicit, so the bytes before alignment_bytes are written as 0 instead
+  // of indeterminate padding; same layout as before.
+  uint32_t padding0 = 0;
   uint64_t alignment_bytes = 0;
   uint64_t global_step = 0;
   uint32_t epoch = 0;
@@ -56,6 +60,12 @@ struct CkptHeaderV7 {
   CkptHeaderV6 base{};
   char position_encoding[kPositionEncodingMax] = {};
 };
+
+// The header has no implicit padding, so a saved header is a function of
+// its fields alone.
+static_assert(offsetof(CkptHeaderV6, alignment_bytes) == 72, "v6 header layout changed");
+static_assert(sizeof(CkptHeaderV6) == 136, "v6 header has implicit padding");
+static_assert(sizeof(CkptHeaderV7) == 152, "v7 header has implicit padding");
 
 struct CkptPrefix {
   uint32_t magic = 0;
