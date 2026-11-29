@@ -78,12 +78,9 @@ open: training and validation logits (deliberately not changed).
   re-prefills (no rolling cache yet).
 - ~~**CPU `copy` handles strided views only at rank 2.**~~ Done 2026-11-26:
   any rank and dtype, via `view_geometry`; backend_ops strided rank-3/4 cases.
-- **CUDA `copy` assumes evenly spaced rows.** `copy_tensor_2d` treats any
-  rank >= 2 view as `rows x cols` with the rank-2 axis stride as pitch, so a
-  rank-3 view sliced on axis 1 (`[B, s<S, D]` of a `[B, S, D]` buffer, B > 1)
-  is copied wrongly with no error. The backend_ops "axis-1 slices" copy cases
-  fail on cuBLAS (found 2026-11-26). By reading, no current caller passes one
-  (training views are dense; inference has B = 1).
+- ~~**CUDA `copy` assumes evenly spaced rows.**~~ Done 2026-11-29: one
+  `cudaMemcpy2D` when both sides have evenly spaced rows, otherwise one per
+  matrix (last two dims); backend_ops axis-1 copy cases pass on cuBLAS.
 - **`train_infer_e2e` bf16_mixed resume tolerance.** The fresh run and the
   resume run's first leg are separate nondeterministic trajectories (CUDA
   atomics, amplified by BF16), so |resume - fresh| measures run-to-run spread,

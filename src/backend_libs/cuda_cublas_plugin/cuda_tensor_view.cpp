@@ -188,11 +188,44 @@ void copy_tensor_2d(const TensorView &src, const TensorView &dst,
                what);
     return;
   }
-  check_cuda(cudaMemcpy2D(dst.data(), static_cast<size_t>(dst.stride_bytes(dst.rank() - 2)),
-                          src.data(), static_cast<size_t>(src.stride_bytes(src.rank() - 2)),
-                          static_cast<size_t>(row_bytes(src)),
-                          static_cast<size_t>(tensor_rows(src)), kind),
-             what);
+  const size_t width = static_cast<size_t>(row_bytes(src));
+  // A pitch for cudaMemcpy2D: the row stride, or the row width when there
+  // is only one row (its stride may then be anything, even 0).
+  const auto pitch = [width](int64_t stride, int64_t rows) {
+    return rows <= 1 ? width : static_cast<size_t>(stride);
+  };
+  // One 2D copy when the rows of each side are evenly spaced.
+  int64_t src_stride = 0;
+  int64_t dst_stride = 0;
+  if (uniform_row_stride(src, src_stride) && uniform_row_stride(dst, dst_stride)) {
+    const int64_t rows = tensor_rows(src);
+    check_cuda(cudaMemcpy2D(dst.data(), pitch(dst_stride, rows), src.data(),
+                            pitch(src_stride, rows), width,
+                            static_cast<size_t>(rows), kind),
+               what);
+    return;
+  }
+  // Otherwise one 2D copy per matrix (last two dims), whose rows are evenly
+  // spaced; this needs both sides to have the same shape.
+  bool same_shape = src.rank() == dst.rank();
+  for (size_t axis = 0; same_shape && axis < src.rank(); ++axis) {
+    same_shape = src.dim(axis) == dst.dim(axis);
+  }
+  checker().check(CheckKind::Capability, same_shape, "cuda_cublas_plugin", [&] {
+    return std::string(what) +
+           " of unevenly spaced rows requires src and dst of the same shape";
+  });
+  const size_t rank = src.rank();
+  const int64_t rows = src.dim(rank - 2);
+  const uint64_t matrices = view_geometry::prefix_count(src, 2);
+  for (uint64_t m = 0; m < matrices; ++m) {
+    check_cuda(cudaMemcpy2D(const_cast<void *>(prefix_matrix_ptr(dst, m)),
+                            pitch(dst.stride_bytes(rank - 2), rows),
+                            prefix_matrix_ptr(src, m),
+                            pitch(src.stride_bytes(rank - 2), rows), width,
+                            static_cast<size_t>(rows), kind),
+               what);
+  }
 }
 
 } // namespace cuda_cublas_plugin
