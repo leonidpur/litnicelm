@@ -22,8 +22,14 @@
 # are the same plan interrupted (--stop_after_epoch EPOCHS-1) and continued
 # with --incremental: they must resume at exactly the step where the first
 # leg stopped, end at the fresh run's final step (step counter and LR
-# schedule position), and match the fresh run's final train loss within
-# TOL_RESUME (weights, optimizer state, data position).
+# schedule position), and restore the first leg's state exactly: resuming
+# and writing the restored state back (--resave_checkpoint) gives a file
+# byte-identical to the first leg's checkpoint (weights, AdamW moments,
+# step, epoch, convergence state). Their final train loss must also be
+# within TOL_RESUME of the fresh run's, a sanity bound: the fresh run is a
+# separate nondeterministic trajectory, so this difference measures
+# run-to-run spread, not resume correctness. Without a checkpoint to
+# resume, --resave_checkpoint must fail.
 #
 # Each training run is followed by greedy inference: exit 0; exactly MAX_NEW
 # generated characters; the same command twice gives identical text; the
@@ -42,11 +48,12 @@
 # non-bit-exact):
 #   MIN_MARGIN    0.5    observed min top-1 margin 0.871 over all 160
 #                        inference checks; the untrained control misses 38/40.
-#   TOL_RESUME    0.008  observed |resume - fresh| <= 0.0042. Fault check:
-#                        zeroing the AdamW moments on resume gives
-#                        0.0149..0.0201 (inference stays exact, so only this
-#                        check sees it); not restoring the step fails the
-#                        exact step checks.
+#   resave        exact. Fault checks (2026-11-29): zeroing the AdamW
+#                        moments after loading, or not restoring the step,
+#                        makes every resume case's resaved file differ.
+#   TOL_RESUME    0.02   sanity bound on |resume - fresh|: observed <= 0.0042
+#                        (2026-10-22), <= 0.0071 over 10 runs (2026-11-17,
+#                        bf16_mixed_rope), 0.0102 once (2026-11-26).
 #   TOL_CPU       0.006  observed |CPU - CUDA| fp32 final loss <= 0.0017.
 #   0.5 ln V      observed final train/val loss <= 0.123 of it.
 #
@@ -61,7 +68,7 @@ BIN=$1
 CUDA=$2
 CPU=$3
 TMP=$4
-TOL_RESUME=${TOL_RESUME:-0.008}
+TOL_RESUME=${TOL_RESUME:-0.02}
 TOL_CPU=${TOL_CPU:-0.006}
 MIN_MARGIN=${MIN_MARGIN:-0.5}
 NEG_MIN_WRONG=10
@@ -349,6 +356,25 @@ if [ -n "$CPU" ] && [ -f "$CPU" ]; then
   done
 fi
 
+# check_resave <label> <config> <checkpoint>: resuming from checkpoint and
+# writing the restored state back (--resave_checkpoint) reproduces it byte
+# for byte: weights, AdamW moments, step, epoch and convergence state.
+check_resave() {
+  local resaved="$3.resaved" out="$3.resave.out"
+  rm -f "$resaved"
+  if ! "$BIN" train --config "$2" --incremental=true --epochs $EPOCHS \
+      --resave_checkpoint "$resaved" > "$out" 2>&1; then
+    fail "$1: --resave_checkpoint exit $?" "$out"
+    return 1
+  fi
+  if cmp -s "$3" "$resaved"; then
+    pass "$1: restored state resaves byte-identical ($(stat -c %s "$3") bytes)"
+    return 0
+  fi
+  fail "$1: restored state differs from the checkpoint ($(cmp "$3" "$resaved" | head -1))" "$out"
+  return 1
+}
+
 declare -A fresh_loss
 for prec in fp32 bf16_mixed; do
   for pos in rope learned; do
@@ -372,6 +398,8 @@ for prec in fp32 bf16_mixed; do
     "$BIN" train --config "$TMP/${case_}_resume.yaml" --incremental=false --epochs $EPOCHS \
       --stop_after_epoch $((EPOCHS - 1)) > "$out1" 2>&1
     rc1=$?
+    [ $rc1 -eq 0 ] && check_resave "$case_ resume" "$TMP/${case_}_resume.yaml" \
+      "$TMP/${case_}_resume_latest.ckpt"
     "$BIN" train --config "$TMP/${case_}_resume.yaml" --incremental=true --epochs $EPOCHS > "$out2" 2>&1
     rc2=$?
     if [ $rc1 -ne 0 ] || [ $rc2 -ne 0 ]; then
@@ -394,6 +422,16 @@ for prec in fp32 bf16_mixed; do
   done
 done
 
+# --resave_checkpoint without a checkpoint to resume must fail.
+if "$BIN" train --config "$TMP/fp32_rope_resume.yaml" --incremental=false --epochs $EPOCHS \
+    --resave_checkpoint "$TMP/no_resume.ckpt" > "$TMP/no_resume.out" 2>&1; then
+  fail "--resave_checkpoint with --incremental=false exits 0" "$TMP/no_resume.out"
+elif [ -e "$TMP/no_resume.ckpt" ]; then
+  fail "--resave_checkpoint with --incremental=false wrote a checkpoint" "$TMP/no_resume.out"
+else
+  pass "--resave_checkpoint with --incremental=false fails and writes nothing"
+fi
+
 # Across presets: resume and infer from the other preset's checkpoint.
 cross() {  # <from preset> <to preset>
   local from=$1 to=$2 name="${1}_to_${2}"
@@ -402,6 +440,8 @@ cross() {  # <from preset> <to preset>
   "$BIN" train --config "$TMP/${name}_a.yaml" --incremental=false --epochs $EPOCHS \
     --stop_after_epoch $((EPOCHS - 1)) > "$TMP/${name}_1.out" 2>&1
   local rc1=$?
+  [ $rc1 -eq 0 ] && check_resave "$from checkpoint resumed under $to" "$TMP/${name}_b.yaml" \
+    "$TMP/${name}_latest.ckpt"
   "$BIN" train --config "$TMP/${name}_b.yaml" --incremental=true --epochs $EPOCHS > "$TMP/${name}_2.out" 2>&1
   local rc2=$?
   if [ $rc1 -ne 0 ] || [ $rc2 -ne 0 ]; then

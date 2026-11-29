@@ -93,6 +93,24 @@ bool CheckpointStore::save_latest(DeviceBackend &device_backend,
   }
 }
 
+void CheckpointStore::save_to(const std::string &path,
+                              DeviceBackend &device_backend,
+                              const ArenaView &data_arena,
+                              const AdamStateView &adam_state,
+                              const TrainingPosition &training_position,
+                              const CheckpointConvergenceState &convergence) const {
+  CheckpointIO(cfg_, algo_, device_backend, data_arena, adam_state)
+      .save(path, training_position.optimizer_steps, training_position.epoch,
+            convergence);
+  logger().log(training_session_controller_components_events::kCheckpointResaved,
+               path + " (epoch " + std::to_string(training_position.epoch) +
+                   ", step " + std::to_string(training_position.optimizer_steps) + ")",
+               LogFields()
+                   .str("path", path)
+                   .u64("epoch", training_position.epoch)
+                   .u64("step", training_position.optimizer_steps));
+}
+
 bool CheckpointStore::promote_latest_to_best(float best_loss,
                                              const std::string &best_metric) const {
   const std::string &latest = latest_path();

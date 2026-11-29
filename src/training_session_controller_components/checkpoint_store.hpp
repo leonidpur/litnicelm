@@ -49,6 +49,12 @@ public:
                    const TrainingPosition &training_position,
                    const CheckpointConvergenceState &convergence,
                    float train_loss, std::optional<float> val_loss) const;
+  // Writes the given state to path, as save_latest writes the latest
+  // checkpoint; throws CheckpointError when it cannot.
+  void save_to(const std::string &path, DeviceBackend &device_backend,
+               const ArenaView &data_arena, const AdamStateView &adam_state,
+               const TrainingPosition &training_position,
+               const CheckpointConvergenceState &convergence) const;
   // Copies the latest checkpoint and its sidecars to the best path.
   // best_loss is only reported.
   // best_metric: the loss best_loss was judged on, "val" or "train".

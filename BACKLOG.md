@@ -81,11 +81,10 @@ open: training and validation logits (deliberately not changed).
 - ~~**CUDA `copy` assumes evenly spaced rows.**~~ Done 2026-11-29: one
   `cudaMemcpy2D` when both sides have evenly spaced rows, otherwise one per
   matrix (last two dims); backend_ops axis-1 copy cases pass on cuBLAS.
-- **`train_infer_e2e` bf16_mixed resume tolerance.** The fresh run and the
-  resume run's first leg are separate nondeterministic trajectories (CUDA
-  atomics, amplified by BF16), so |resume - fresh| measures run-to-run spread,
-  not resume correctness; bf16_mixed_rope reached 0.0102 > TOL_RESUME 0.008
-  (2026-11-26).
+- ~~**`train_infer_e2e` bf16_mixed resume tolerance.**~~ Done 2026-11-29:
+  resume correctness is checked exactly (`--resave_checkpoint` reproduces the
+  first leg's checkpoint byte for byte); |resume - fresh| is now a sanity
+  bound, TOL_RESUME 0.02.
 - **`reference_torch.py` can't read the val loss from a hand-written model card.**
   It looks for the exporter's `| best val loss | …` row; the TinyStories card
   (2026-11-25) labels it differently, so the comparison needs `--litnicelm-loss`.

@@ -88,6 +88,14 @@ public:
                                         const ArenaView &data_arena,
                                         const AdamStateView &adam_state,
                                         uint64_t batches_per_epoch);
+  // --resave_checkpoint: whether this run only resaves the restored state.
+  bool resave_requested() const { return training_plan_.resave(); }
+  // Writes the state restore_or_initialize restored to the --resave_checkpoint
+  // path; throws when nothing was resumed.
+  void resave_checkpoint(const TrainingPosition &training_position,
+                         DeviceBackend &device_backend,
+                         const ArenaView &data_arena,
+                         const AdamStateView &adam_state) const;
   void on_training_start(const TrainingPosition &training_position,
                          uint64_t batches_per_epoch) override;
   void on_training_end(const TrainingPosition &training_position) override;
@@ -137,6 +145,8 @@ private:
   ConvergenceMonitor convergence_monitor_;
   CheckpointStore checkpoint_store_;
   CheckpointPolicy checkpoint_policy_;
+  // restore_or_initialize resumed from a checkpoint.
+  bool resumed_ = false;
   // The run's plan for the rate; built once the step count is known.
   std::optional<LearningRateSchedule> lr_schedule_;
 };

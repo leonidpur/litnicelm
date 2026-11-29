@@ -272,6 +272,9 @@ struct Command {
   // Stop after this epoch (0: run the plan to its end); the LR schedule
   // still spans the whole plan, as in a run interrupted there.
   uint32_t stop_after_epoch;
+  // --resave_checkpoint: resume, write the restored state to this path and
+  // train nothing (empty: train as usual).
+  std::string resave_checkpoint_path;
 
   // export: output directory, and a checkpoint to export instead of
   // paths.model_file_best (empty: the best checkpoint).

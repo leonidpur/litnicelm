@@ -28,6 +28,10 @@ inline constexpr EventDef kCheckpointSaveFailed{
     "training_session_controller_components.checkpoint_save_failed",
     EventType::Error,
     "[CheckpointStore] Critical: failed to save checkpoint:"};
+inline constexpr EventDef kCheckpointResaved{
+    "training_session_controller_components.checkpoint_resaved",
+    EventType::History,
+    "[CheckpointStore] Resaved restored state:"};
 inline constexpr EventDef kBestCheckpointPromoted{
     "training_session_controller_components.best_checkpoint_promoted",
     EventType::History,

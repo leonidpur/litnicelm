@@ -127,6 +127,21 @@ void parse_train_args(const std::vector<std::string> &args, Command &cmd) {
       cmd.stop_after_epoch = parse_u32_or_throw(args[++i], "--stop_after_epoch");
       continue;
     }
+    if (arg == "--resave_checkpoint") {
+      if (i + 1 >= args.size()) {
+        throw std::runtime_error("--resave_checkpoint requires a path");
+      }
+      cmd.resave_checkpoint_path = args[++i];
+      continue;
+    }
+    constexpr const char *kResavePrefix = "--resave_checkpoint=";
+    if (arg.rfind(kResavePrefix, 0) == 0) {
+      cmd.resave_checkpoint_path = arg.substr(std::string(kResavePrefix).size());
+      if (cmd.resave_checkpoint_path.empty()) {
+        throw std::runtime_error("--resave_checkpoint requires a path");
+      }
+      continue;
+    }
     constexpr const char *kStopAfterEpochPrefix = "--stop_after_epoch=";
     if (arg.rfind(kStopAfterEpochPrefix, 0) == 0) {
       cmd.stop_after_epoch = parse_u32_or_throw(
@@ -359,6 +374,9 @@ std::string CliParser::usage_text() {
          "[--stop_after_epoch N] [--logit] "
          "[--incremental|--no-incremental] "
          "[--epoch_report_every N|--epoch_report_every=N]\n"
+      << "  Resave the latest checkpoint as restored, training nothing:\n"
+      << "    ./build/litnicelm train --config <config.yaml> --incremental "
+         "--resave_checkpoint <path>\n"
       << "  Dry run:\n"
       << "    ./build/litnicelm dry_run --config <config.yaml> [train_seq_len] [batch_size] "
          "[--probe embeddings,output_head|--do-probe] [--epochs N|--epochs=N] "
@@ -441,6 +459,7 @@ Command CliParser::parse(int argc, char **argv) {
   cmd.runtime_flags.epoch_report_every = 0;
   cmd.num_epochs_override = 0;
   cmd.stop_after_epoch = 0;
+  cmd.resave_checkpoint_path.clear();
   cmd.has_prompt_override = false;
   cmd.prompt.clear();
   cmd.has_max_new_override = false;

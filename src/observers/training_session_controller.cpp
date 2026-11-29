@@ -210,6 +210,7 @@ TrainingPosition TrainingSessionController::restore_or_initialize(
   const bool resumed = resume_from_latest(training_position, device_backend,
                                           data_arena, adam_state,
                                           steps_per_epoch(batches_per_epoch));
+  resumed_ = resumed;
   if (!resumed) {
     tensor_store.initialize_parameters_deterministic(device_backend);
     training_position.optimizer_steps = 0;
@@ -259,6 +260,20 @@ bool TrainingSessionController::resume_from_latest(
                    .u64("step", training_position.optimizer_steps)
                    .u64("epoch", training_position.epoch));
   return true;
+}
+
+void TrainingSessionController::resave_checkpoint(
+    const TrainingPosition &training_position, DeviceBackend &device_backend,
+    const ArenaView &data_arena, const AdamStateView &adam_state) const {
+  if (!resumed_) {
+    throw std::runtime_error(
+        "--resave_checkpoint needs a checkpoint to resume: " +
+        checkpoint_store_.latest_path() +
+        " was not loaded (missing, unreadable, or --incremental=false)");
+  }
+  checkpoint_store_.save_to(training_plan_.resave_path, device_backend,
+                            data_arena, adam_state, training_position,
+                            convergence_monitor_.state());
 }
 
 void TrainingSessionController::on_training_start(

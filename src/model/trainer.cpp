@@ -207,6 +207,11 @@ void Trainer::train(IDataLoader &training_dataset, IDataLoader &val_dataset) {
           tensorStore_, device_backend_, data_arena_, adam_state_,
           batches_per_epoch);
   memory_manager_.sync_compute_weights();
+  if (session_controller_.resave_requested()) {
+    session_controller_.resave_checkpoint(training_position, device_backend_,
+                                          data_arena_, adam_state_);
+    return;
+  }
   // Fixes the run's plan (incl. the learning-rate schedule) and notifies the
   // reporting observers.
   session_controller_.on_training_start(training_position, batches_per_epoch);
