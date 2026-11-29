@@ -465,3 +465,76 @@ These entries back the model card of
   cmake --build build -j
   ctest --test-dir build -R 'logging_setup|work_root_cli' --output-on-failure
   ```
+
+## C18: Bits per byte on the official TinyStories V2 validation set
+
+- **Claim:** On the official `TinyStoriesV2-GPT4-valid.txt` (22,502,601
+  bytes, 27,630 stories), these three models give the following bits per
+  byte (BPB): the tsfull export 0.4175, roneneldan/TinyStories-33M (Hub
+  commit `2ad0a164221b7c4d21cac7c46aec74f6f98dbfc8`) 0.4368, and the ts10
+  export (C11-C15) 0.4812. Supporting: on the 18,148 stories that do not
+  occur verbatim in the original TinyStories training data, tsfull gives
+  0.3533, TinyStories-33M 0.4229 and ts10 0.4085; on the 9,482 that do,
+  0.5048, 0.4558 and 0.5801.
+- **Conditions:**
+  - The statement is about these three models on this file, not about the
+    training engine in general. tsfull and ts10 are single training runs;
+    no seed variance was measured.
+  - Training data: tsfull (one epoch over the whole file) and ts10 (two
+    epochs over a 10% split) were trained on `TinyStoriesV2-GPT4-train.txt`,
+    GPT-4 stories of the same kind as the valid file; no valid story occurs
+    verbatim in it. TinyStories-33M was trained on the original TinyStories
+    (GPT-3.5 and GPT-4 stories), in which 9,482 of the 27,630 valid stories
+    (34.3%) occur verbatim. The first favors our models, the second
+    TinyStories-33M.
+  - The overlapping stories are harder for every model (tsfull 0.5048 on
+    them vs 0.3533 on the rest), so the two subsets differ in kind, not only
+    in contamination; the subset numbers support the full-file numbers and
+    do not replace them. Each scored token is assigned to the story that
+    holds its first byte; context crosses story boundaries.
+  - Each model with its own tokenizer: SentencePiece-BPE 4096 (3.858 bytes
+    per token) for tsfull and ts10, GPT-Neo 50257 (4.067) for
+    TinyStories-33M. The whole file is one token stream (read across
+    stories); `<|endoftext|>` is three SentencePiece tokens or GPT-Neo's
+    special token 50256, scored like any other token. Back-to-back windows
+    of 512 predicted tokens at stride 512, whole batches of 16, FP32 with
+    TF32 off. A window spans 1,975 bytes on average (SentencePiece) and
+    2,082 (GPT-Neo).
+  - Scored bytes are exactly those of the scored target tokens: 22,500,859
+    (99.992% of the file) for SentencePiece, 22,490,050 (99.944%) for
+    GPT-Neo; the difference is the end of the file, dropped by whole-batch
+    rounding.
+  - Parameters: tsfull and ts10 29.41M each (untied input and output
+    embeddings, 25.22M without them); TinyStories-33M 68.51M (28.34M without
+    its tied token and learned position embeddings).
+  - tsfull: checkpoint
+    `tsfull_spm4096_seq512_l8_d512_b16x4_rope_val_cosine_e1_16mix_max_fused_best.ckpt`
+    (trained 2026-11-29, run id `20261129-171456-3e8d_…`, config untracked
+    in `conf/local/tinystories/`), built from source identical to commit
+    badf550 (the binary's embedded label is `4cfc0dd`, dirty: it was built
+    from the uncommitted changes later committed as d1d6682 and badf550);
+    export `model.safetensors` sha256
+    `e83339deedf5df019d043b64ca9a1a903c8d6667f857cfbca0d587aa43d12733`.
+- **Standard:** Bits per byte, the tokenizer-independent measure of
+  language-model loss: the sum of per-token cross-entropy in nats (PyTorch
+  `F.cross_entropy`) divided by (UTF-8 bytes of the scored tokens × ln 2).
+  Checks: the summed losses reproduce C14's 1.2867372 for ts10 and 1.1162721
+  for tsfull; a randomly initialized tsfull-shaped model gives 3.1228
+  (expected about 12 / 3.858 = 3.11); both token streams decode back to the
+  file exactly (SentencePiece adds one leading space on the never-scored
+  first token).
+- **Evidence:** outside the repository, in
+  `/mnt/ext_ssd/litnicelm/tinystories/exports/bpb_20261129/`:
+  `tsfull_bpb.json`, `ts10_bpb.json`, `tinystories33m_bpb.json`,
+  `random_bpb.json`, `subset_bpb.json`, `story_spans.json`,
+  `contamination.json`, and the scripts. Original TinyStories:
+  `roneneldan/TinyStories@f54c09fd23315a6f9c86f9dc80f725de7d8f9c64`,
+  `TinyStories-train.txt` sha256
+  `c5cf5e22ff13614e830afbe61a99fbcbe8bcb7dd72252b989fa1117a368d401f`.
+  Environment: NVIDIA GeForce RTX 4070 Laptop GPU; tsfull and ts10 under
+  PyTorch 2.15.0+cu132 (`.venv`); TinyStories-33M under PyTorch 2.8.0+cu128
+  and transformers 4.55.4 (eager attention), tokenizer
+  `EleutherAI/gpt-neo-125M@21def0189f5705e2521767faed922f1f15e7d7db`.
+- **Reproduce:** not possible from a fresh clone (data, checkpoints, exports
+  and scripts are on the external SSD); the commands are in
+  `/mnt/ext_ssd/litnicelm/tinystories/exports/bpb_20261129/README.md`.
