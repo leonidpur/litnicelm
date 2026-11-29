@@ -22,8 +22,14 @@ install` for you.
 From the repository root:
 
 ```bash
+export LITNICELM_WORK_ROOT="$HOME/litnicelm-work"   # any writable directory
 ./scripts/try_cuda.sh
 ```
+
+`LITNICELM_WORK_ROOT` is required (see [FOLDERS.md](FOLDERS.md)); the script
+stops with a message when it is not set. Each `litnicelm` command also writes
+its log to `$LITNICELM_WORK_ROOT/logs/<date>/`, as configured in
+`conf/logging.yaml`.
 
 The script will:
 

@@ -27,6 +27,7 @@ file(GLOB MODEL_SOURCES CONFIGURE_DEPENDS
     src/config/*.cpp
     src/utils/*.cpp
     src/export/*.cpp
+    src/logging_setup/*.cpp
 )
 list(REMOVE_ITEM MODEL_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/model/backend/backend_plugin_cpu.cpp
@@ -38,12 +39,13 @@ file(GLOB TOKENIZER_SOURCES CONFIGURE_DEPENDS
 
 # --- 3. Build Targets ---
 
-# Utilities shared by the program and its plugins: logging and checks. A
-# shared library, so that the executable and every plugin use one logger and
-# one checker instance.
+# Utilities shared by the program and its plugins: logging, checks and the
+# process run id. A shared library, so that the executable and every plugin
+# use one logger, one checker and one run id.
 add_library(litnicelm_utils SHARED
     src/litnicelm_utils/log.cpp
     src/litnicelm_utils/checks.cpp
+    src/litnicelm_utils/process_run_id.cpp
 )
 target_include_directories(litnicelm_utils PUBLIC src/litnicelm_utils/include)
 set_target_properties(litnicelm_utils PROPERTIES
@@ -69,6 +71,7 @@ target_include_directories(litnice_core PRIVATE
     src/utils
     src/tokenizer
     src/export
+    src/logging_setup
     ${SPM_INCLUDE_DIRS}
 )
 
@@ -126,6 +129,7 @@ target_include_directories(litnicelm PRIVATE
     src/tracking
     src/profiling
     src/tokenizer
+    src/logging_setup
     ${SPM_INCLUDE_DIRS}
 )
 target_link_libraries(litnicelm PRIVATE litnice_core)
@@ -278,6 +282,7 @@ target_include_directories(litnice_config_yaml_test PRIVATE
 )
 target_link_libraries(litnice_config_yaml_test PRIVATE litnice_core)
 file(GLOB CHECKED_IN_CONFIGS ${CMAKE_CURRENT_SOURCE_DIR}/conf/*.yaml)
+list(REMOVE_ITEM CHECKED_IN_CONFIGS ${CMAKE_CURRENT_SOURCE_DIR}/conf/logging.yaml)
 add_test(NAME config_yaml_roundtrip
          COMMAND litnice_config_yaml_test
                  ${CMAKE_CURRENT_BINARY_DIR}/config_yaml_test_tmp
@@ -463,6 +468,26 @@ add_test(NAME tracking_sink
                  $<TARGET_FILE:litnice_tracking_fake_bad_abi>
                  ${CMAKE_CURRENT_BINARY_DIR}/tracking_sink_test_tmp)
 
+# Logging configuration lookup and validation, the log file destination and
+# LoggingSetup.
+add_executable(litnice_logging_setup_test tests/logging_setup_test.cpp)
+target_include_directories(litnice_logging_setup_test PRIVATE include src/logging_setup)
+target_link_libraries(litnice_logging_setup_test PRIVATE litnice_core)
+add_test(NAME logging_setup
+         COMMAND litnice_logging_setup_test
+                 ${CMAKE_CURRENT_BINARY_DIR}/logging_setup_test_tmp
+                 ${CMAKE_CURRENT_SOURCE_DIR})
+
+# Required LITNICELM_WORK_ROOT and logging configuration, log file on a config
+# error, tracking sink defaults under the work root.
+add_test(NAME work_root_cli
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/work_root_cli_test.sh
+                 $<TARGET_FILE:litnicelm>
+                 ${CMAKE_CURRENT_SOURCE_DIR}
+                 ${CMAKE_CURRENT_BINARY_DIR}/work_root_cli_test_tmp
+                 $<TARGET_FILE:litnice_tracking_runs>
+                 $<TARGET_FILE:litnice_tracking_tensorboard>)
+
 set(WORKFLOW_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/conf/char_book_abcdef_cuda.yaml" CACHE FILEPATH
     "YAML config used by workflow targets")
 set(WORKFLOW_INFER_PROMPT "" CACHE STRING
@@ -517,3 +542,11 @@ add_custom_target(infer
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     USES_TERMINAL
 )
+
+# Every test runs with a work root and a logging configuration of its own
+# (both required by the program; docs/FOLDERS.md). Defined last, so it covers
+# every add_test above.
+get_property(LITNICELM_ALL_TESTS DIRECTORY PROPERTY TESTS)
+set_property(TEST ${LITNICELM_ALL_TESTS} PROPERTY ENVIRONMENT
+    "LITNICELM_WORK_ROOT=${CMAKE_CURRENT_BINARY_DIR}/work_root_test"
+    "LITNICELM_LOG_CONFIG=${CMAKE_CURRENT_SOURCE_DIR}/tests/logging_test.yaml")

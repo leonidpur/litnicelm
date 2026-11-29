@@ -6,13 +6,19 @@
 #include "cli_parser.hpp"
 #include "command_executor.hpp"
 #include <litnicelm_utils/log.hpp>
+#include <litnicelm_utils/path_expander.hpp>
+#include "logging_config_loader.hpp"
+#include "logging_setup.hpp"
 #include "main_events.hpp"
 #include "program_terminal.hpp"
 #include <cstdlib>
 #include <exception>
+#include <memory>
 #include <stdexcept>
 
 int main(int argc, char **argv) {
+  // Outlives the try block, so a fatal error also reaches the log file.
+  std::unique_ptr<LoggingSetup> logging;
   try {
     if (CliParser::wants_help(argc, argv)) {
       ProgramTerminal().usage(CliParser::usage_text());
@@ -27,6 +33,11 @@ int main(int argc, char **argv) {
     if (cmd.config_path.empty()) {
       throw std::runtime_error("--config <config.yaml> is required");
     }
+    PathExpander::require_root();
+
+    // Logging from the logging configuration, before the run config is read.
+    logging = std::make_unique<LoggingSetup>(LoggingConfigLoader::load(cmd.log_config_path),
+                                             CliParser::target_name(cmd.target));
     logger().log(main_events::kCliParsed, cmd.config_path);
 
     // 2. YAML Parse

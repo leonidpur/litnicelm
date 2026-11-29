@@ -386,14 +386,46 @@ std::string CliParser::usage_text() {
       << "    ./build/litnicelm --encode --config <config.yaml>\n"
       << "    ./build/litnicelm --tokenize --config <config.yaml>\n"
       << "  Help:\n"
-      << "    ./build/litnicelm --help\n";
+      << "    ./build/litnicelm --help\n"
+      << "  Every command except list_variants and --help also takes\n"
+      << "    [--log-config <logging.yaml>]  (default: LITNICELM_LOG_CONFIG, then "
+         "./conf/logging.yaml)\n"
+      << "  Environment:\n"
+      << "    LITNICELM_WORK_ROOT  required: directory for datasets, checkpoints, logs and "
+         "run records (docs/FOLDERS.md)\n"
+      << "    LITNICELM_LOG_CONFIG logging configuration file\n";
   return oss.str();
+}
+
+std::string CliParser::target_name(Command::Target target) {
+  switch (target) {
+  case Command::Target::TRAIN:
+    return "train";
+  case Command::Target::DRY_RUN:
+    return "dry_run";
+  case Command::Target::TOKENIZER_TRAINING:
+    return "tokenizer_training";
+  case Command::Target::TOKENIZE:
+    return "encode";
+  case Command::Target::INFER:
+    return "infer";
+  case Command::Target::INSPECT:
+    return "inspect";
+  case Command::Target::INFERLOOP:
+    return "inferloop";
+  case Command::Target::EXPORT:
+    return "export";
+  case Command::Target::LIST_VARIANTS:
+    return "list_variants";
+  }
+  return "run";
 }
 
 Command CliParser::parse(int argc, char **argv) {
   Command cmd{};
   cmd.target = Command::Target::TRAIN;
   cmd.config_path.clear();
+  cmd.log_config_path.clear();
   cmd.train_seq_len_override = 0;
   cmd.batch_size_override = 0;
   cmd.has_incremental_override = false;
@@ -475,6 +507,18 @@ Command CliParser::parse(int argc, char **argv) {
     constexpr const char *kConfigPrefix = "--config=";
     if (arg.rfind(kConfigPrefix, 0) == 0) {
       cmd.config_path = arg.substr(std::string(kConfigPrefix).size());
+      continue;
+    }
+    if (arg == "--log-config") {
+      if (i + 1 >= static_cast<size_t>(argc)) {
+        throw std::runtime_error("--log-config requires a yaml path");
+      }
+      cmd.log_config_path = argv[++i];
+      continue;
+    }
+    constexpr const char *kLogConfigPrefix = "--log-config=";
+    if (arg.rfind(kLogConfigPrefix, 0) == 0) {
+      cmd.log_config_path = arg.substr(std::string(kLogConfigPrefix).size());
       continue;
     }
     args.push_back(arg);

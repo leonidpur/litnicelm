@@ -5,7 +5,10 @@
 #include "litnicelm_utils/log.hpp"
 #include "litnicelm_utils/plugin_log.h"
 
+#include <ctime>
+#include <filesystem>
 #include <iostream>
+#include <stdexcept>
 #include <type_traits>
 
 #include <unistd.h>
@@ -73,6 +76,34 @@ void StreamDestination::write(const LogRecord &record) {
     out_ << kAnsiReset;
   }
   out_ << "\n";
+}
+
+FileDestination::FileDestination(const std::string &path)
+    : path_(path), text_(file_, /*colors=*/false) {
+  const std::filesystem::path parent = std::filesystem::path(path).parent_path();
+  if (!parent.empty()) {
+    std::error_code ec;
+    std::filesystem::create_directories(parent, ec);
+    if (ec) {
+      throw std::runtime_error("log file: cannot create " + parent.string() + ": " +
+                               ec.message());
+    }
+  }
+  file_.open(path, std::ios::app);
+  if (!file_) {
+    throw std::runtime_error("log file: cannot open " + path);
+  }
+}
+
+void FileDestination::write(const LogRecord &record) {
+  const std::time_t now = std::time(nullptr);
+  std::tm local{};
+  localtime_r(&now, &local);
+  char stamp[32];
+  std::strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%S", &local);
+  file_ << stamp << " " << record.def.name << " ";
+  text_.write(record);
+  file_.flush();
 }
 
 ILogDestination &

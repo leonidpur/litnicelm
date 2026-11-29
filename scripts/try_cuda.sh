@@ -8,6 +8,15 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+if [[ -z "${LITNICELM_WORK_ROOT:-}" ]]; then
+  cat <<'MSG'
+LITNICELM_WORK_ROOT is required: the directory for datasets, checkpoints, logs
+and run records (see docs/FOLDERS.md). For example:
+  export LITNICELM_WORK_ROOT="$HOME/litnicelm-work"
+MSG
+  exit 1
+fi
+
 missing=0
 for cmd in cmake pkg-config; do
   if ! command -v "$cmd" >/dev/null 2>&1; then

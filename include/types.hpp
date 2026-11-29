@@ -259,6 +259,9 @@ struct Command {
 
   Target target;
   std::string config_path;
+  // --log-config: logging configuration file (empty: LITNICELM_LOG_CONFIG,
+  // then ./conf/logging.yaml).
+  std::string log_config_path;
 
   uint32_t train_seq_len_override;
   uint32_t batch_size_override;

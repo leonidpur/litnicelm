@@ -92,10 +92,9 @@ open: training and validation logits (deliberately not changed).
 - **`reference_torch.py` can't read the val loss from a hand-written model card.**
   It looks for the exporter's `| best val loss | …` row; the TinyStories card
   (2026-11-25) labels it differently, so the comparison needs `--litnicelm-loss`.
-- **TensorBoard sink default dir is relative.** `tracking.tensorboard.dir`
-  defaults to `"tensorboard"`, resolved against the working directory, so a
-  config that enables the sink without `dir` writes event files into the repo
-  tree. No checked-in or local config sets the sink today (found 2026-11-27).
+- ~~**TensorBoard sink default dir is relative.**~~ Done 2026-11-29: the
+  runs and TensorBoard sinks default to `<work root>/runs` and
+  `<work root>/tensorboard`.
 - **Stale `.gitignore` exceptions.** `!data/README.md` and `!data/abcd.txt`
   whitelist files that do not exist; `data/local/abc.txt` (try scripts) is
   the only repo-local data file left (found 2026-11-27).

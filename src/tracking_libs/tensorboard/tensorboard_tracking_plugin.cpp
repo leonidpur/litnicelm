@@ -10,7 +10,7 @@
 //                            step/train_loss
 //   run_end/<field>          numeric run summary, e.g. run_end/best_loss
 //
-// Options: dir (default "tensorboard").
+// Options: dir (default <context.work_root>/tensorboard).
 // View with: tensorboard --logdir <dir>
 
 #include "tfevents_writer.hpp"
@@ -30,7 +30,7 @@ namespace {
 namespace fs = std::filesystem;
 
 struct TensorBoardSink {
-  fs::path dir = "tensorboard";
+  fs::path dir;
   std::map<std::string, std::unique_ptr<tfevents::Writer>> writers;
 };
 
@@ -91,16 +91,30 @@ void *tensorboard_create(const TrackingField *options, uint32_t n_options,
                          char *err, uint32_t err_len) {
   try {
     auto *sink = new TensorBoardSink();
+    bool dir_set = false;
+    std::string work_root;
     for (uint32_t i = 0; i < n_options; ++i) {
       const std::string key = options[i].key;
       const std::string value = options[i].str != nullptr ? options[i].str : "";
       if (key == "dir") {
         sink->dir = value;
+        dir_set = true;
+      } else if (key == "context.work_root") {
+        work_root = value;
       } else if (key.rfind("context.", 0) != 0) {
         delete sink;
         set_error(err, err_len, "tensorboard: unknown option " + key);
         return nullptr;
       }
+    }
+    if (!dir_set) {
+      if (work_root.empty()) {
+        delete sink;
+        set_error(err, err_len,
+                  "tensorboard: dir is not set and the host passed no context.work_root");
+        return nullptr;
+      }
+      sink->dir = fs::path(work_root) / "tensorboard";
     }
     if (sink->dir.empty()) {
       delete sink;

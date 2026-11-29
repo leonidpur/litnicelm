@@ -11,7 +11,7 @@
 //   <dir>/<run_id>/summary.json    RUN_END fields
 //
 // JSONL lines are appended and closed per event, so a crashed run keeps every
-// finished line. Options: dir (default "runs").
+// finished line. Options: dir (default <context.work_root>/runs).
 
 #include <litnicelm_utils/format_utils.hpp>
 #include <litnicelm_utils/json_utils.hpp>
@@ -31,7 +31,7 @@ namespace {
 namespace fs = std::filesystem;
 
 struct RunsSink {
-  fs::path dir = "runs";
+  fs::path dir;
 };
 
 void set_error(char *err, uint32_t err_len, const std::string &msg) {
@@ -159,16 +159,30 @@ void *runs_create(const TrackingField *options, uint32_t n_options, char *err,
                   uint32_t err_len) {
   try {
     auto *sink = new RunsSink();
+    bool dir_set = false;
+    std::string work_root;
     for (uint32_t i = 0; i < n_options; ++i) {
       const std::string key = options[i].key;
       const std::string value = options[i].str != nullptr ? options[i].str : "";
       if (key == "dir") {
         sink->dir = value;
+        dir_set = true;
+      } else if (key == "context.work_root") {
+        work_root = value;
       } else if (key.rfind("context.", 0) != 0) {
         delete sink;
         set_error(err, err_len, "runs: unknown option " + key);
         return nullptr;
       }
+    }
+    if (!dir_set) {
+      if (work_root.empty()) {
+        delete sink;
+        set_error(err, err_len,
+                  "runs: dir is not set and the host passed no context.work_root");
+        return nullptr;
+      }
+      sink->dir = fs::path(work_root) / "runs";
     }
     if (sink->dir.empty()) {
       delete sink;

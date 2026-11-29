@@ -6,9 +6,10 @@
 
 // Expands ${LITNICELM_WORK_ROOT} in path values, so configs can name the
 // external work root once instead of spelling out its absolute location.
-// The root comes from the environment variable of the same name and falls
-// back to kDefaultRoot. Values without "${" pass through unchanged; any other
-// variable, or an unterminated "${", is an error.
+// The root comes from the environment variable of the same name, which is
+// required: unset or empty is an error (docs/FOLDERS.md). Values without "${"
+// pass through unchanged; any other variable, or an unterminated "${", is an
+// error.
 
 #include <cstdlib>
 #include <stdexcept>
@@ -18,13 +19,21 @@
 class PathExpander {
 public:
   static constexpr const char *kVariable = "LITNICELM_WORK_ROOT";
-  static constexpr const char *kDefaultRoot = "/mnt/ext_ssd/litnicelm";
+  static constexpr const char *kMissing =
+      "LITNICELM_WORK_ROOT is required: the directory for datasets, "
+      "checkpoints, logs and run records (see docs/FOLDERS.md)";
 
-  // Root from LITNICELM_WORK_ROOT, or kDefaultRoot when unset or empty.
-  static PathExpander from_environment() {
+  // The value of LITNICELM_WORK_ROOT; throws kMissing when unset or empty.
+  static std::string require_root() {
     const char *env = std::getenv(kVariable);
-    return PathExpander(env != nullptr && *env != '\0' ? env : kDefaultRoot);
+    if (env == nullptr || *env == '\0') {
+      throw std::runtime_error(kMissing);
+    }
+    return env;
   }
+
+  // Root from LITNICELM_WORK_ROOT; throws kMissing when unset or empty.
+  static PathExpander from_environment() { return PathExpander(require_root()); }
 
   // Trailing slashes are dropped, except for the root directory itself.
   explicit PathExpander(std::string root) : root_(std::move(root)) {

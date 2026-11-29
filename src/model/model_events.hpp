@@ -107,4 +107,7 @@ inline constexpr EventDef kConfigTokenizerDatasetValidated{
     EventType::Info,
     "[TrainerValidationUtils] Config, tokenizer and dataset checked:"};
 
+// report_renderer.cpp: initialization reports (tables), whole blocks.
+inline constexpr EventDef kInitReport{"model.init_report", EventType::Info, ""};
+
 } // namespace model_events

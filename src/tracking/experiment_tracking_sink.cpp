@@ -4,6 +4,8 @@
 
 #include "experiment_tracking_sink.hpp"
 #include <litnicelm_utils/log.hpp>
+#include <litnicelm_utils/path_expander.hpp>
+#include <litnicelm_utils/process_run_id.hpp>
 #include "tracking_events.hpp"
 
 #include <chrono>
@@ -12,6 +14,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <random>
 #include <sstream>
 #include <stdexcept>
@@ -20,19 +23,20 @@ namespace {
 constexpr const char *kDefaultJournalLibrary = "liblitnice_tracking_journal.so";
 constexpr uint32_t kErrLen = 512;
 
+// "<process run id>_<run name>", so the run's directories and journal entries
+// share the prefix of the process's log file. A run name used again in the
+// same process gets "-2", "-3", ...
 std::string make_run_id(const std::string &run_name) {
-  const auto now = std::time(nullptr);
-  std::tm tmv{};
-  localtime_r(&now, &tmv);
-  // A random suffix keeps runs started within the same second apart.
-  std::random_device rd;
-  std::ostringstream oss;
-  oss << std::put_time(&tmv, "%Y%m%d-%H%M%S") << "-" << std::hex
-      << std::setw(4) << std::setfill('0') << (rd() & 0xffffu) << std::dec;
+  static std::map<std::string, int> used;
+  std::string id = ProcessRunId::get();
   if (!run_name.empty()) {
-    oss << "_" << run_name;
+    id += "_" + run_name;
   }
-  return oss.str();
+  const int n = ++used[id];
+  if (n > 1) {
+    id += "-" + std::to_string(n);
+  }
+  return id;
 }
 
 std::filesystem::path executable_dir() {
@@ -94,13 +98,15 @@ ExperimentTrackingSink::ExperimentTrackingSink(const Config &cfg,
     if (cfg.tracking.sinks.empty()) {
       if (!cfg.paths.journal_file.empty()) {
         load_sink((executable_dir() / kDefaultJournalLibrary).string(),
-                  {{"context.journal_file", cfg.paths.journal_file}});
+                  {{"context.journal_file", cfg.paths.journal_file},
+                   {"context.work_root", PathExpander::require_root()}});
       }
       return;
     }
     for (const std::string &library : cfg.tracking.sinks) {
       std::vector<std::pair<std::string, std::string>> options = {
-          {"context.journal_file", cfg.paths.journal_file}};
+          {"context.journal_file", cfg.paths.journal_file},
+          {"context.work_root", PathExpander::require_root()}};
       // The sink's own options are attached in load_sink once its name is known.
       options.insert(options.end(), cfg.tracking.options.begin(),
                      cfg.tracking.options.end());

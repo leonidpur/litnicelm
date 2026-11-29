@@ -396,30 +396,72 @@ These entries back the model card of
   .venv/bin/python $V/greedy_parity.py $X $CFG out_bf16.json 200 "Once upon a time" "One day, a little dog named Max" "Lily and Ben went to the park"
   ```
 
-## C16: Config paths relative to a configurable work root
+## C16: Config paths relative to a required work root
 
 - **Claim:** In the config path keys (`paths.model_file_latest`,
   `paths.model_file_best`, `paths.journal_file`, `tokenizer.training_corpus`,
   `tokenizer.artifacts_dir`, `tokenizer.bpe_vocab_file`,
   `tokenizer.bpe_merges_file`, `tokenization.input_corpus`,
   `tokenization.output_binary`, `tracking.tensorboard.dir`,
-  `tracking.journal.path`), `${LITNICELM_WORK_ROOT}` is replaced when the
-  config is loaded by the value of the environment variable of the same name,
-  or by `/mnt/ext_ssd/litnicelm` when it is unset or empty. Absolute paths are
-  unchanged; any other `${...}` in a path key is rejected with its line number.
-  Other keys keep `${...}` verbatim.
+  `tracking.runs.dir`, `tracking.journal.path`), `${LITNICELM_WORK_ROOT}` is
+  replaced when the config is loaded by the value of the environment variable
+  of the same name. The variable is required: when it is unset or empty, every
+  command except `--help` and `list_variants` stops with exit code 1 and
+  "LITNICELM_WORK_ROOT is required", as it does without `--config`, and loading
+  any config fails with the same message. Absolute paths are unchanged; any
+  other `${...}` in a path key is rejected with its line number. Other keys
+  keep `${...}` verbatim. The runs and TensorBoard tracking sinks default to
+  `<work root>/runs` and `<work root>/tensorboard` when `dir` is not set.
 - **Conditions:** Source at the commit being described; configs loaded through
   `Config::load_from_file`.
 - **Verification basis:** Unit tests of the expansion and a config-level test
   that loads a checked-in config written with the variable. This is an
   implementation claim, not a performance claim.
 - **Evidence:** `src/litnicelm_utils/include/litnicelm_utils/path_expander.hpp`,
-  `src/config/config_mapper.cpp`, `tests/config_work_root_test.cpp`,
-  `tests/utils_test.cpp`.
+  `src/config/config_mapper.cpp`, `src/main.cpp`,
+  `src/tracking_libs/runs/runs_tracking_plugin.cpp`,
+  `src/tracking_libs/tensorboard/tensorboard_tracking_plugin.cpp`,
+  `tests/config_work_root_test.cpp`, `tests/utils_test.cpp`,
+  `tests/work_root_cli_test.sh`. The TensorBoard default is verified by
+  reading the code; the test exercises the runs sink.
 - **Reproduce:**
 
   ```bash
   cmake -S . -B build
-  cmake --build build -j --target litnice_config_work_root_test litnicelm_utils_test
-  ctest --test-dir build -R 'config_work_root|utils' --output-on-failure
+  cmake --build build -j
+  ctest --test-dir build -R 'config_work_root|utils|work_root_cli' --output-on-failure
+  ```
+
+## C17: Logging configuration and one log file per command
+
+- **Claim:** Where log events go is read from a logging configuration file,
+  found as `--log-config <file>`, else the `LITNICELM_LOG_CONFIG` environment
+  variable, else `conf/logging.yaml` in the current directory. When none is
+  found, every command except `--help` and `list_variants` stops with exit
+  code 1 and "logging configuration is required". The file enables the console
+  (info, history and probe on stdout; warning and error on stderr) and a log
+  file per event type. The log file is
+  `<file.dir>/<YYYY-MM-DD>/<process run id>_<operation>.log`, one line per
+  event as `<local ISO time> <event name> <console text>` without colors,
+  flushed per line; it is opened before the run config is read, so a config
+  error is in the file too. Experiment-tracking run ids start with the same
+  process run id. Unknown keys, unknown event types and missing required keys
+  are errors.
+- **Conditions:** Source at the commit being described; the log file covers
+  events sent through the program's logger, which includes initialization
+  reports and plugin messages; usage text and generated text are written to
+  stdout only.
+- **Verification basis:** Unit tests of the destination, the lookup order,
+  validation and the set-up, and an end-to-end test of the program. This is an
+  implementation claim, not a performance claim.
+- **Evidence:** `src/logging_setup/`, `src/litnicelm_utils/log.cpp`
+  (`FileDestination`), `src/litnicelm_utils/process_run_id.cpp`,
+  `src/tracking/experiment_tracking_sink.cpp`, `conf/logging.yaml`,
+  `tests/logging_setup_test.cpp`, `tests/work_root_cli_test.sh`.
+- **Reproduce:**
+
+  ```bash
+  cmake -S . -B build
+  cmake --build build -j
+  ctest --test-dir build -R 'logging_setup|work_root_cli' --output-on-failure
   ```

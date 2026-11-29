@@ -3,6 +3,8 @@
 // https://github.com/leonidpur/litnicelm
 
 #include "report_renderer.hpp"
+#include "model_events.hpp"
+#include <litnicelm_utils/log.hpp>
 #include "memory/adam_state_store.hpp"
 #include "memory/named_layout.hpp"
 
@@ -121,11 +123,17 @@ std::string tensor_metadata_row(const std::string &name, const TensorView &tv,
 
 } // namespace
 
-ReportRenderer::ReportRenderer(std::ostream &out) : out_(out) {}
+ReportRenderer::ReportRenderer(std::ostream &out) : out_(&out) {}
 
-ReportRenderer::ReportRenderer() : out_(std::cout) {}
+ReportRenderer::ReportRenderer() : out_(nullptr) {}
 
-void ReportRenderer::print(const std::string &text) { out_ << text << "\n"; }
+void ReportRenderer::print(const std::string &text) {
+  if (out_ != nullptr) {
+    *out_ << text << "\n";
+  } else {
+    logger().log(model_events::kInitReport, text);
+  }
+}
 
 void ReportRenderer::report_init_config(const Config &cfg,
                                         const TrainingLayouts &layouts) {

@@ -1,0 +1,22 @@
+# Logging configuration: where log events go (docs/FOLDERS.md).
+# Found by --log-config <file>, then LITNICELM_LOG_CONFIG, then this file
+# (conf/logging.yaml in the current directory). What a run reports and how
+# often stays in the run config's logging.* keys.
+#
+# Event types: info, warning, error, probe, history.
+# Console: info, history and probe go to stdout; warning and error to stderr.
+# File: <dir>/<YYYY-MM-DD>/<process run id>_<operation>.log, one line per
+# event: "<local ISO time> <event name> <console text>", no colors.
+
+logging_conf:
+  version: "1"
+
+console:
+  enabled: true
+  types: [info, history, probe, warning, error]
+  colors: auto        # auto: only on a terminal; always; never
+
+file:
+  enabled: true
+  dir: "${LITNICELM_WORK_ROOT}/logs"
+  types: [info, history, probe, warning, error]

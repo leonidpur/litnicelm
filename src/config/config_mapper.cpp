@@ -805,8 +805,8 @@ bool map_logging_fields(const std::string &key, const std::string &value, Config
 }
 
 // Keys whose values are filesystem paths. ${LITNICELM_WORK_ROOT} is expanded
-// in them before mapping, so the config dump and .run sidecars record the
-// absolute path. tokenizer.bpe_corpus_file and tokenizer.bpe_artifacts_dir are
+// in them before mapping, so the resolved config dump records the absolute
+// path. tokenizer.bpe_corpus_file and tokenizer.bpe_artifacts_dir are
 // the older spellings of training_corpus and artifacts_dir.
 bool is_path_key(const std::string &key) {
   static const std::unordered_set<std::string> keys = {
@@ -822,6 +822,7 @@ bool is_path_key(const std::string &key) {
       "tokenization.input_corpus",
       "tokenization.output_binary",
       "tracking.tensorboard.dir",
+      "tracking.runs.dir",
       "tracking.journal.path",
   };
   return keys.find(key) != keys.end();

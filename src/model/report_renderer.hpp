@@ -21,7 +21,7 @@ class TensorStore;
 class ReportRenderer final {
 public:
   explicit ReportRenderer(std::ostream &out);
-  ReportRenderer();  // prints to std::cout
+  ReportRenderer();  // logs through logger() (console and log file)
 
   void report_init_config(const Config &cfg, const TrainingLayouts &layouts);
   void report_init_topology(const NamedLayout &param_layout, void *param_base,
@@ -36,7 +36,7 @@ public:
 private:
   void print(const std::string &text);
 
-  std::ostream &out_;
+  std::ostream *out_;  // nullptr: logger()
   bool verbose_init_enabled_ = false;
   uint64_t alignment_bytes_ = 0;
 };

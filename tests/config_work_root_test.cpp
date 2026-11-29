@@ -3,10 +3,11 @@
 // https://github.com/leonidpur/litnicelm
 
 // ${LITNICELM_WORK_ROOT} in config path values: a checked-in config is
-// rewritten to use the variable in every path key, the two tracking sink path
-// options are added, and loading must yield absolute paths under the root
-// taken from the environment. An unset or empty variable falls back to the default
-// root; a non-path key keeps the text verbatim; another variable is rejected.
+// rewritten to use the variable in every path key, the three tracking sink
+// path options are added, and loading must yield absolute paths under the root
+// taken from the environment. An unset or empty variable is an error, even for
+// a config without the variable; a non-path key keeps the text verbatim;
+// another variable is rejected.
 //
 // Usage: litnice_config_work_root_test <tmp dir> <config.yaml>
 
@@ -67,18 +68,19 @@ int main(int argc, char **argv) {
   const std::filesystem::path tmp = argv[1];
   std::filesystem::create_directories(tmp);
 
-  // Every path value in the checked-in config starts with the default root,
-  // written either absolutely or already as the variable.
-  std::string text = replace_all(read_file(argv[2]), PathExpander::kDefaultRoot,
+  // The checked-in config writes its paths with the variable already; an
+  // absolute spelling of the author's root is normalized for older copies.
+  std::string text = replace_all(read_file(argv[2]), "/mnt/ext_ssd/litnicelm",
                                  "${LITNICELM_WORK_ROOT}");
   text += "\ntracking:\n"
           "  tensorboard.dir: \"${LITNICELM_WORK_ROOT}/probe/tb\"\n"
+          "  runs.dir: \"${LITNICELM_WORK_ROOT}/probe/runs\"\n"
           "  journal.path: \"${LITNICELM_WORK_ROOT}/probe/journal.txt\"\n";
   const std::string with_var = (tmp / "with_var.yaml").string();
   std::ofstream(with_var) << text;
 
+  const std::string root = "/tmp/litnicelm_work_root_test";
   try {
-    const std::string root = "/tmp/litnicelm_work_root_test";
     setenv(PathExpander::kVariable, root.c_str(), 1);
     const Config cfg = Config::load_from_file(with_var);
     expect(under(cfg.paths.model_file_latest, root) &&
@@ -92,22 +94,30 @@ int main(int argc, char **argv) {
                under(cfg.tokenization.output_binary, root),
            "tokenization.input_corpus and output_binary expand");
     expect(tracking_option(cfg, "tensorboard.dir") == root + "/probe/tb" &&
+               tracking_option(cfg, "runs.dir") == root + "/probe/runs" &&
                tracking_option(cfg, "journal.path") == root + "/probe/journal.txt",
-           "tracking.tensorboard.dir and tracking.journal.path expand");
-
-    unsetenv(PathExpander::kVariable);
-    const Config fallback = Config::load_from_file(with_var);
-    expect(under(fallback.paths.model_file_best, PathExpander::kDefaultRoot),
-           "unset variable falls back to the default root");
-
-    setenv(PathExpander::kVariable, "", 1);
-    const Config empty = Config::load_from_file(with_var);
-    expect(under(empty.paths.model_file_best, PathExpander::kDefaultRoot),
-           "empty variable falls back to the default root");
-    unsetenv(PathExpander::kVariable);
+           "tracking.tensorboard.dir, runs.dir and journal.path expand");
   } catch (const std::exception &e) {
     expect(false, std::string("load with variable: ") + e.what());
   }
+
+  // Unset or empty: an error naming the variable, also without ${...}.
+  const std::string absolute = (tmp / "absolute.yaml").string();
+  std::ofstream(absolute) << replace_all(text, "${LITNICELM_WORK_ROOT}", root);
+  const auto missing = [&](const std::string &path) {
+    try {
+      Config::load_from_file(path);
+    } catch (const std::exception &e) {
+      return std::string(e.what()).find(PathExpander::kMissing) != std::string::npos;
+    }
+    return false;
+  };
+  unsetenv(PathExpander::kVariable);
+  expect(missing(with_var) && missing(absolute),
+         "unset variable is an error, with or without ${...} in the config");
+  setenv(PathExpander::kVariable, "", 1);
+  expect(missing(with_var), "empty variable is an error");
+  setenv(PathExpander::kVariable, root.c_str(), 1);
 
   const std::string verbatim = (tmp / "verbatim.yaml").string();
   std::ofstream(verbatim) << replace_all(

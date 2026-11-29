@@ -80,6 +80,14 @@ start here:
 - CPU/no GPU: [Fast Try: CPU](docs/TRY_CPU.md)
 - NVIDIA GPU/CUDA: [Fast Try: CUDA/cuBLAS](docs/TRY_CUDA.md)
 
+Every `litnicelm` command needs `LITNICELM_WORK_ROOT`, a writable directory
+for datasets, checkpoints, logs and run records
+([docs/FOLDERS.md](docs/FOLDERS.md)):
+
+```bash
+export LITNICELM_WORK_ROOT="$HOME/litnicelm-work"
+```
+
 The one-command CPU path is:
 
 ```bash
@@ -247,15 +255,16 @@ example `doyle/`, `synthetic/`), with checkpoints under
 generated files can be kept on disposable or external storage to avoid wearing
 or filling the primary disk. `${LITNICELM_WORK_ROOT}` is expanded when a config
 is loaded, in the path keys under `paths`, `tokenizer`, `tokenization`,
-`tracking.tensorboard.dir` and `tracking.journal.path`. It is taken from the
-environment variable of the same name and defaults to `/mnt/ext_ssd/litnicelm`;
-other users can point it elsewhere:
+`tracking.tensorboard.dir`, `tracking.runs.dir` and `tracking.journal.path`.
+It is taken from the environment variable of the same name, which is
+required: without it the program stops, as it does without `--config`.
 
 ```bash
 export LITNICELM_WORK_ROOT=$HOME/litnicelm-work
 ```
 
-Absolute paths in configs keep working unchanged.
+Absolute paths in configs keep working unchanged. Where logs, run records and
+the other outputs go is described in [docs/FOLDERS.md](docs/FOLDERS.md).
 
 Machine-specific configs should live under `conf/local/` and remain untracked.
 Committed configs should either use relative paths or clearly document the
@@ -343,9 +352,12 @@ src/utils/                        CLI parser and command executor
 - Paths inside configs are resolved relative to the current working directory.
   Run commands from the repository root unless you intentionally use absolute
   paths.
-- The checked-in configs reference local datasets under `${LITNICELM_WORK_ROOT}`
-  (default `/mnt/ext_ssd/litnicelm`). Set the variable, or provide the datasets
-  there, before running them on another machine.
+- The checked-in configs reference local datasets under `${LITNICELM_WORK_ROOT}`.
+  Set the variable and provide the datasets there before running them on
+  another machine.
+- Logging destinations come from `conf/logging.yaml` (or `--log-config`,
+  `LITNICELM_LOG_CONFIG`); each command writes
+  `$LITNICELM_WORK_ROOT/logs/<date>/<process run id>_<operation>.log`.
 - Checkpoints and journals are created as configured under `paths`.
 
 ## License and commercial use

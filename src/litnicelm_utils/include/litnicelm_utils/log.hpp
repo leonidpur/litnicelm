@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <iosfwd>
 #include <memory>
 #include <string>
@@ -116,6 +117,22 @@ public:
 private:
   std::ostream &out_;
   bool colors_;
+};
+
+// Appends every record to a file as "<local ISO time> <event name> <text>",
+// where the text is what StreamDestination writes, without colors. Missing
+// parent directories are created; each record is flushed, so a crash keeps
+// everything logged before it. Throws when the file cannot be opened.
+class FileDestination final : public ILogDestination {
+public:
+  explicit FileDestination(const std::string &path);
+  void write(const LogRecord &record) override;
+  const std::string &path() const { return path_; }
+
+private:
+  std::string path_;
+  std::ofstream file_;
+  StreamDestination text_;
 };
 
 // Sends each event to every destination routed for its type.

@@ -4,6 +4,7 @@
 
 #include "cudnn_attention.hpp"
 #include "cuda_checks.hpp"
+#include "cuda_cublas_plugin_events.hpp"
 
 #include <stdexcept>
 #include <string>
@@ -17,6 +18,7 @@
 #include <cstring>
 #include <iostream>
 #include <map>
+#include <sstream>
 #include <unordered_map>
 #include <vector>
 
@@ -248,10 +250,11 @@ struct CudnnAttention::Impl {
     if (us[0] >= 0.0f && us[fastest] > kMinPlanSpeedup * us[0]) {
       chosen = 0;
     }
-    std::cerr << "cuda_cublas_plugin: cuDNN " << what << " plan " << chosen << "/"
-              << count << " " << plan_name(graph, chosen) << " (" << us[chosen]
-              << " us; heuristic first choice " << us[0] << " us; selection "
-              << build_ms + elapsed_ms(start) << " ms)\n";
+    std::ostringstream line;
+    line << what << " plan " << chosen << "/" << count << " " << plan_name(graph, chosen)
+         << " (" << us[chosen] << " us; heuristic first choice " << us[0]
+         << " us; selection " << build_ms + elapsed_ms(start) << " ms)";
+    plugin_log(cuda_cublas_plugin_events::kCudnnPlanChosen, line.str());
     return chosen;
   }
 

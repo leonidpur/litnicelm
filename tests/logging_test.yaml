@@ -1,0 +1,12 @@
+# Logging configuration for ctest (LITNICELM_LOG_CONFIG): console as usual,
+# log files under the test work root in the build directory.
+logging_conf:
+  version: "1"
+console:
+  enabled: true
+  types: [info, history, probe, warning, error]
+  colors: never
+file:
+  enabled: true
+  dir: "${LITNICELM_WORK_ROOT}/logs"
+  types: [info, history, probe, warning, error]
