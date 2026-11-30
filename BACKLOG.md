@@ -27,6 +27,34 @@ open: training and validation logits (deliberately not changed).
 - **Memory.** 1.6× PyTorch at process level; the temp arena holds unused
   transpose buffers (`attn.xT`, `ffn.aT`, ...) and all layers' work buffers.
 
+## GELU FFN follow-ups (2026-12-01)
+
+- **Recompute `a` from `h` in backward.** `FusedLinearGeluFFN` keeps both the
+  pre-activation `h` (`ffn.h`) and `a = gelu(h)` (`ffn.a`) per layer for
+  backward: one more `B * S * d_ff` slice per layer than the ReLU fused FFN.
+  A variant could drop `ffn.a` and recompute `gelu(h)` into a shared buffer
+  before `dW2 = a^T dout`, trading one elementwise pass for that memory.
+- **DGELU_BGRAD for db1.** `db1` is a separate BGRADA GEMM (in
+  `linear_backward_params_accumulate`). `CUBLASLT_EPILOGUE_DGELU_BGRAD` would
+  produce dh and db1 in the input-gradient GEMM; it needs a contract for a
+  bias gradient that the weight-gradient GEMM then does not compute.
+- **BF16 GELU forward epilogues.** As with BIAS/RELU_BIAS (Phase 4 follow-up
+  below), CUDA 12.2's cuBLASLt has no GELU_AUX_BIAS or GELU_BIAS algorithm
+  for a BF16 output with an F32 bias, so bf16_mixed runs the GEMM plus
+  `add_bias_gelu_rowwise`. BF16 DGELU (no bias) does run in cuBLASLt.
+- **cuBLASLt skipped for prefix views.** `CublasLtLinear::try_*` require
+  `is_contiguous()`, which compares every stride. A batch-1 prefix of a
+  temp slice (inference with fewer tokens than `max_seq_len`, and every
+  decode step) has a non-matching outer stride although its rows are
+  contiguous, so those calls fall back to the GEMM plus kernel, for ReLU as
+  for GELU. Found while testing the GELU inference path; not changed.
+- **vs_bench / PyTorch tools reject GELU.** `tools/vs_bench/engines/torch_model.py`
+  and `tools/litnicelm_vs_pytorch/litnicelm_torch.py` raise on any
+  `activation_function` other than `relu`, so exported `gelu_new` models
+  cannot be compared there yet.
+- **Activation in run records.** The tracking observer records
+  `position_encoding` but not `model.activation`.
+
 ## Phase 4 follow-up: BF16 forward epilogue (2026-11-09)
 
 - cuBLASLt (CUDA 12.2) has no algorithm for BF16 D with an F32 bias
