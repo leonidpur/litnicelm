@@ -12,6 +12,7 @@
 #include "fp32_logits_output_head.hpp"
 #include "fused_bias_relu_ffn.hpp"
 #include "fused_linear_ffn.hpp"
+#include "fused_linear_gelu_ffn.hpp"
 #include "fused_linear_output_projection.hpp"
 #include "fused_linear_qkv_projection.hpp"
 #include "gemm_output_projection.hpp"
@@ -136,7 +137,10 @@ std::unique_ptr<IFFN> ModelAlgoFactory::create_ffn(
   switch (cfg_.ffn_impl) {
   case FFNImplKind::Reference:
     return std::make_unique<FFN>(layer_index, cfg, tensor_store, gradient_store,
-                                 ops, Epilogue::Relu);
+                                 ops,
+                                 cfg_.activation == ActivationKind::GeluTanh
+                                     ? Epilogue::GeluTanh
+                                     : Epilogue::Relu);
   case FFNImplKind::FusedBiasRelu:
     return std::make_unique<FusedBiasReluFFN>(
         layer_index, cfg, tensor_store, gradient_store, ops);
@@ -144,6 +148,11 @@ std::unique_ptr<IFFN> ModelAlgoFactory::create_ffn(
     return std::make_unique<InplaceFusedBiasReluFFN>(
         layer_index, cfg, tensor_store, gradient_store, ops);
   case FFNImplKind::FusedLinear:
+    if (cfg_.activation == ActivationKind::GeluTanh) {
+      return std::make_unique<FusedLinearGeluFFN>(
+          layer_index, cfg, tensor_store,
+          ffn_params(layer_index, tensor_store, gradient_store), ops, role_);
+    }
     return std::make_unique<FusedLinearFFN>(
         layer_index, cfg, tensor_store,
         ffn_params(layer_index, tensor_store, gradient_store), ops);
@@ -229,4 +238,9 @@ std::vector<SliceRequest> ModelAlgoFactory::unguarded_attention_slice_requests(
 bool ModelAlgoFactory::ffn_needs_activation_buffers() const {
   return cfg_.ffn_impl != FFNImplKind::InplaceFusedBiasRelu &&
          cfg_.ffn_impl != FFNImplKind::FusedLinear;
+}
+
+bool ModelAlgoFactory::ffn_needs_preactivation_buffer() const {
+  return cfg_.ffn_impl == FFNImplKind::FusedLinear &&
+         cfg_.activation == ActivationKind::GeluTanh;
 }

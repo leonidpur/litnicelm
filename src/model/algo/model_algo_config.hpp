@@ -34,6 +34,13 @@ enum class OutputHeadKind {
   Unfused,  // LayerNorm, then the LM-head GEMM, as separate ops
 };
 
+// The FFN's activation (model.activation): ReLU, or GELU in tanh form
+// (Hugging Face gelu_new).
+enum class ActivationKind {
+  Relu,
+  GeluTanh,
+};
+
 enum class PositionEncodingKind {
   Learned,
   None,
@@ -56,6 +63,7 @@ struct ModelAlgoConfig {
   PositionEncodingKind position_encoding = PositionEncodingKind::Learned;
   ProjectionKind projections = ProjectionKind::Gemm;
   OutputHeadKind output_head = OutputHeadKind::Unfused;
+  ActivationKind activation = ActivationKind::Relu;
   // Wrap attention in GuardedSelfAttention (model_algo.debug_guards).
   bool debug_guards = false;
 

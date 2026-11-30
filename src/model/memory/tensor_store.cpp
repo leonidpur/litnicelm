@@ -431,7 +431,8 @@ TrainingTempTensorSubStore::TrainingTempTensorSubStore(
     views.ffn_h =
         make_temp_view(cursor.next(lname(static_cast<int>(layer), "ffn.h")),
                        Shape{training_batch_size, training_seq_len, ffn_dim});
-    if (algo_.ffn_needs_activation_buffers()) {
+    if (algo_.ffn_needs_activation_buffers() ||
+        algo_.ffn_needs_preactivation_buffer()) {
       views.ffn_a =
           make_temp_view(cursor.next(lname(static_cast<int>(layer), "ffn.a")),
                          Shape{training_batch_size, training_seq_len, ffn_dim});

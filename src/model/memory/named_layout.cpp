@@ -305,7 +305,8 @@ NamedLayout NamedLayout::build_training_temp_layout(
 
     push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.h",
                NamedLayout::tensor_bytes(T, F, dtype, "ffn.h"), cursor, dtype);
-    if (algo.ffn_needs_activation_buffers()) {
+    if (algo.ffn_needs_activation_buffers() ||
+        algo.ffn_needs_preactivation_buffer()) {
       push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.a",
                  NamedLayout::tensor_bytes(T, F, dtype, "ffn.a"), cursor, dtype);
     }

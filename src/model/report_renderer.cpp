@@ -499,7 +499,8 @@ void ReportRenderer::report_tensor_store_topology(
         tensor_store.temp_ffn_h(li, static_cast<int64_t>(cfg.training.batch_size),
                                   static_cast<int64_t>(cfg.training.train_seq_len)),
         infer_temp_purpose("ffn.h")));
-    if (tensor_store.algo_factory().ffn_needs_activation_buffers()) {
+    if (tensor_store.algo_factory().ffn_needs_activation_buffers() ||
+        tensor_store.algo_factory().ffn_needs_preactivation_buffer()) {
       lines.push_back(tensor_metadata_row(
           p + "ffn.a",
           tensor_store.temp_ffn_a(
