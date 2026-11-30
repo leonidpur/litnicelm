@@ -57,6 +57,17 @@ void launch_relu_backward_inplace_f32(const TensorView &preact,
                                       TensorView &dout_dx);
 void launch_relu_backward_inplace_bf16act(const TensorView &preact,
                                           TensorView &dout_dx);
+// pre is not written when pre.data() is null.
+void launch_add_bias_gelu_rowwise_f32(const TensorView &x,
+                                      const TensorView &bias, TensorView &pre,
+                                      TensorView &out);
+void launch_add_bias_gelu_rowwise_bf16act(const TensorView &x,
+                                          const TensorView &bias,
+                                          TensorView &pre, TensorView &out);
+void launch_gelu_backward_f32(const TensorView &pre, const TensorView &dout,
+                              TensorView &dx);
+void launch_gelu_backward_bf16act(const TensorView &pre,
+                                  const TensorView &dout, TensorView &dx);
 void launch_transpose(const TensorView &x, TensorView &out);
 void launch_apply_causal_mask_inplace_f32(TensorView &scores, float neg_inf);
 void launch_apply_causal_mask_inplace_bf16act(TensorView &scores,

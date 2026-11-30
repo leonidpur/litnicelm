@@ -55,6 +55,30 @@ void Ops::add_bias_relu_rowwise_inplace(TensorView &x,
   device_backend_.add_bias_relu_rowwise_inplace(x, bias_1xC);
 }
 
+void Ops::add_bias_gelu_rowwise(const TensorView &x,
+                                const TensorView &bias_1xC, TensorView &pre,
+                                TensorView &out) const {
+  const int64_t last_dim = x.rank() == 0 ? 1 : x.dim(x.rank() - 1);
+  checker().check_dims(bias_1xC, {1, last_dim},
+                       "Ops add_bias_gelu_rowwise bias_1xC");
+  checker().check_same_shape(out, x, "Ops add_bias_gelu_rowwise");
+  checker().check_same_device_dtype(out, x, "Ops add_bias_gelu_rowwise out");
+  if (pre.data() != nullptr) {
+    checker().check_same_shape(pre, x, "Ops add_bias_gelu_rowwise pre");
+    checker().check_same_device_dtype(pre, x, "Ops add_bias_gelu_rowwise pre");
+  }
+  device_backend_.add_bias_gelu_rowwise(x, bias_1xC, pre, out);
+}
+
+void Ops::gelu_backward(const TensorView &pre, const TensorView &dout,
+                        TensorView &dx) const {
+  checker().check_same_shape(dout, pre, "Ops gelu_backward dout");
+  checker().check_same_shape(dx, pre, "Ops gelu_backward dx");
+  checker().check_same_device_dtype(dout, pre, "Ops gelu_backward dout");
+  checker().check_same_device_dtype(dx, pre, "Ops gelu_backward dx");
+  device_backend_.gelu_backward(pre, dout, dx);
+}
+
 void Ops::mul_scalar(const TensorView &x, float s, TensorView &out) const {
   checker().check_same_shape(out, x, "Ops mul_scalar");
   device_backend_.mul_scalar(x, s, out);
@@ -429,9 +453,36 @@ void Ops::causal_attention_backward(const TensorView &qkv, const TensorView &out
                                             scale, dqkv);
 }
 
+namespace {
+
+// x [..., in], w [in, out], out [..., out], bias [1, out].
+void check_linear(const TensorView &x, const TensorView &w,
+                  const TensorView &bias, const TensorView &out,
+                  const char *who) {
+  checker().check_rank(w, 2, who);
+  checker().check(CheckKind::Contract,
+                  x.dim(x.rank() - 1) == w.dim(0) &&
+                      out.dim(out.rank() - 1) == w.dim(1),
+                  who, "x [..., in], w [in, out], out [..., out]");
+  checker().check_dims(bias, {1, w.dim(1)}, who);
+}
+
+} // namespace
+
 void Ops::linear_forward(const TensorView &x, const TensorView &w,
                          const TensorView &bias, Epilogue epilogue,
                          TensorView &out) const {
+  if (epilogue == Epilogue::GeluTanh) {
+    if ((device_backend_.fused_ops() & kFusedOpLinearGelu) == 0) {
+      gemm_ranked_matrix_rhs(x, w, out);
+      TensorView no_pre;
+      add_bias_gelu_rowwise(out, bias, no_pre, out);
+      return;
+    }
+    check_linear(x, w, bias, out, "Ops linear_forward (gelu)");
+    device_backend_.linear_forward_gelu(x, w, bias, out);
+    return;
+  }
   const bool relu = epilogue == Epilogue::Relu;
   if ((device_backend_.fused_ops() & kFusedOpLinear) == 0) {
     gemm_ranked_matrix_rhs(x, w, out);
@@ -450,6 +501,52 @@ void Ops::linear_forward(const TensorView &x, const TensorView &w,
                   who, "x [..., in], w [in, out], out [..., out]");
   checker().check_dims(bias, {1, w.dim(1)}, who);
   device_backend_.linear_forward(x, w, bias, relu, out);
+}
+
+void Ops::linear_forward_act_aux(const TensorView &x, const TensorView &w,
+                                 const TensorView &bias, Epilogue epilogue,
+                                 TensorView &out, TensorView &aux) const {
+  const char *who = "Ops linear_forward_act_aux";
+  checker().check(CheckKind::Contract, epilogue != Epilogue::None, who,
+                  "needs an activation epilogue");
+  checker().check_same_shape(aux, out, who);
+  checker().check_same_device_dtype(aux, out, who);
+  if (epilogue == Epilogue::GeluTanh &&
+      (device_backend_.fused_ops() & kFusedOpLinearGelu) != 0) {
+    check_linear(x, w, bias, out, who);
+    device_backend_.linear_forward_gelu_aux(x, w, bias, out, aux);
+    return;
+  }
+  gemm_ranked_matrix_rhs(x, w, aux);
+  if (epilogue == Epilogue::GeluTanh) {
+    add_bias_gelu_rowwise(aux, bias, aux, out);
+  } else {
+    add_bias_rowwise(aux, bias, aux);
+    relu(aux, out);
+  }
+}
+
+void Ops::linear_backward_input_act(const TensorView &dy, const TensorView &w,
+                                    const TensorView &aux, Epilogue epilogue,
+                                    TensorView &dx) const {
+  const char *who = "Ops linear_backward_input_act";
+  if (epilogue == Epilogue::GeluTanh &&
+      (device_backend_.fused_ops() & kFusedOpLinearGelu) != 0) {
+    checker().check_rank(w, 2, who);
+    checker().check(CheckKind::Contract,
+                    dy.dim(dy.rank() - 1) == w.dim(1) &&
+                        dx.dim(dx.rank() - 1) == w.dim(0),
+                    who, "dy [..., out], w [in, out], dx [..., in]");
+    checker().check_same_shape(aux, dx, who);
+    device_backend_.linear_backward_input_dgelu(dy, w, aux, dx);
+    return;
+  }
+  gemm_ranked_matrix_rhs_t(dy, w, dx);
+  if (epilogue == Epilogue::GeluTanh) {
+    gelu_backward(aux, dx, dx);
+  } else if (epilogue == Epilogue::Relu) {
+    relu_backward_inplace(aux, dx);
+  }
 }
 
 void Ops::linear_backward_params(const TensorView &x, const TensorView &dy,

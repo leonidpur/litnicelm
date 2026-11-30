@@ -258,6 +258,16 @@ public:
     api_->relu_backward_inplace(instance_, &preact, &dout_dx);
   }
 
+  void add_bias_gelu_rowwise(const TensorView &x, const TensorView &bias_1xC,
+                             TensorView &pre, TensorView &out) override {
+    api_->add_bias_gelu_rowwise(instance_, &x, &bias_1xC, &pre, &out);
+  }
+
+  void gelu_backward(const TensorView &pre, const TensorView &dout,
+                     TensorView &dx) override {
+    api_->gelu_backward(instance_, &pre, &dout, &dx);
+  }
+
   void row_sum(const TensorView &x, TensorView &out_1xC) override {
     api_->row_sum(instance_, &x, &out_1xC);
   }
@@ -531,6 +541,35 @@ public:
       return;
     }
     api_->linear_backward_params_accumulate(instance_, &x, &dy, &dw, &dbias);
+  }
+
+  void linear_forward_gelu(const TensorView &x, const TensorView &w,
+                           const TensorView &bias, TensorView &out) override {
+    if (api_->linear_forward_gelu == nullptr) {
+      DeviceBackend::linear_forward_gelu(x, w, bias, out);
+      return;
+    }
+    api_->linear_forward_gelu(instance_, &x, &w, &bias, &out);
+  }
+
+  void linear_forward_gelu_aux(const TensorView &x, const TensorView &w,
+                               const TensorView &bias, TensorView &out,
+                               TensorView &aux) override {
+    if (api_->linear_forward_gelu_aux == nullptr) {
+      DeviceBackend::linear_forward_gelu_aux(x, w, bias, out, aux);
+      return;
+    }
+    api_->linear_forward_gelu_aux(instance_, &x, &w, &bias, &out, &aux);
+  }
+
+  void linear_backward_input_dgelu(const TensorView &dy, const TensorView &w,
+                                   const TensorView &aux,
+                                   TensorView &dx) override {
+    if (api_->linear_backward_input_dgelu == nullptr) {
+      DeviceBackend::linear_backward_input_dgelu(dy, w, aux, dx);
+      return;
+    }
+    api_->linear_backward_input_dgelu(instance_, &dy, &w, &aux, &dx);
   }
 
   void adamw_step(TensorView &params, const TensorView &grads, TensorView &m,
@@ -1032,6 +1071,58 @@ void DefaultCpuBackend::relu_backward_inplace(const TensorView &preact,
               ? CpuMemOperations::load_f32_prefix_last1(dout_dx, r, c)
               : 0.0f;
       CpuMemOperations::store_f32_prefix_last1(dout_dx, r, c, g);
+    }
+  }
+}
+
+namespace {
+
+// GELU, tanh form, and its derivative, in FP32.
+constexpr float kGeluSqrt2OverPi = 0.7978845608028654f;
+constexpr float kGeluCubic = 0.044715f;
+
+float gelu_tanh(float v) {
+  const float t = std::tanh(kGeluSqrt2OverPi * (v + kGeluCubic * v * v * v));
+  return 0.5f * v * (1.0f + t);
+}
+
+float gelu_tanh_grad(float v) {
+  const float t = std::tanh(kGeluSqrt2OverPi * (v + kGeluCubic * v * v * v));
+  return 0.5f * (1.0f + t) + 0.5f * v * (1.0f - t * t) * kGeluSqrt2OverPi *
+                                 (1.0f + 3.0f * kGeluCubic * v * v);
+}
+
+} // namespace
+
+void DefaultCpuBackend::add_bias_gelu_rowwise(const TensorView &x,
+                                              const TensorView &bias_1xC,
+                                              TensorView &pre,
+                                              TensorView &out) {
+  const bool store_pre = pre.data() != nullptr;
+  const uint64_t prefix_count = view_geometry::prefix_count(x, 1);
+  const int64_t col_count = x.dim(x.rank() - 1);
+  for (uint64_t r = 0; r < prefix_count; ++r) {
+    for (int64_t c = 0; c < col_count; ++c) {
+      const float value = CpuMemOperations::load_f32_prefix_last1(x, r, c) +
+                          CpuMemOperations::load_f32(bias_1xC, 0, c);
+      if (store_pre) {
+        CpuMemOperations::store_f32_prefix_last1(pre, r, c, value);
+      }
+      CpuMemOperations::store_f32_prefix_last1(out, r, c, gelu_tanh(value));
+    }
+  }
+}
+
+void DefaultCpuBackend::gelu_backward(const TensorView &pre,
+                                      const TensorView &dout, TensorView &dx) {
+  const uint64_t prefix_count = view_geometry::prefix_count(pre, 1);
+  const int64_t col_count = pre.dim(pre.rank() - 1);
+  for (uint64_t r = 0; r < prefix_count; ++r) {
+    for (int64_t c = 0; c < col_count; ++c) {
+      const float g =
+          CpuMemOperations::load_f32_prefix_last1(dout, r, c) *
+          gelu_tanh_grad(CpuMemOperations::load_f32_prefix_last1(pre, r, c));
+      CpuMemOperations::store_f32_prefix_last1(dx, r, c, g);
     }
   }
 }
@@ -1852,6 +1943,31 @@ void DeviceBackend::linear_backward_params_accumulate(const TensorView &,
   throw std::runtime_error(
       "DeviceBackend: linear_backward_params_accumulate is not implemented by "
       "this backend (no kFusedOpLinear)");
+}
+
+void DeviceBackend::linear_forward_gelu(const TensorView &, const TensorView &,
+                                        const TensorView &, TensorView &) {
+  throw std::runtime_error(
+      "DeviceBackend: linear_forward_gelu is not implemented by this backend "
+      "(no kFusedOpLinearGelu)");
+}
+
+void DeviceBackend::linear_forward_gelu_aux(const TensorView &,
+                                            const TensorView &,
+                                            const TensorView &, TensorView &,
+                                            TensorView &) {
+  throw std::runtime_error(
+      "DeviceBackend: linear_forward_gelu_aux is not implemented by this "
+      "backend (no kFusedOpLinearGelu)");
+}
+
+void DeviceBackend::linear_backward_input_dgelu(const TensorView &,
+                                                const TensorView &,
+                                                const TensorView &,
+                                                TensorView &) {
+  throw std::runtime_error(
+      "DeviceBackend: linear_backward_input_dgelu is not implemented by this "
+      "backend (no kFusedOpLinearGelu)");
 }
 
 std::unique_ptr<DeviceBackend> DeviceBackend::create_instance(

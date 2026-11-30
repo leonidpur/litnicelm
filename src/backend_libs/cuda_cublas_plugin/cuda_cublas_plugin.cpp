@@ -119,6 +119,24 @@ void plugin_relu_backward_inplace(void *backend,
                                                    dout_dx_view);
 }
 
+void plugin_add_bias_gelu_rowwise(void *backend, const TensorViewStruct *x,
+                                  const TensorViewStruct *bias_1xC,
+                                  const TensorViewStruct *pre,
+                                  const TensorViewStruct *out) {
+  TensorView pre_view = to_tensor_view(*pre);
+  TensorView out_view = to_tensor_view(*out);
+  backend_from_opaque(backend).add_bias_gelu_rowwise(
+      to_tensor_view(*x), to_tensor_view(*bias_1xC), pre_view, out_view);
+}
+
+void plugin_gelu_backward(void *backend, const TensorViewStruct *pre,
+                          const TensorViewStruct *dout,
+                          const TensorViewStruct *dx) {
+  TensorView dx_view = to_tensor_view(*dx);
+  backend_from_opaque(backend).gelu_backward(to_tensor_view(*pre),
+                                             to_tensor_view(*dout), dx_view);
+}
+
 void plugin_row_sum(void *backend, const TensorViewStruct *x,
                     const TensorViewStruct *out_1xC) {
   TensorView out_view = to_tensor_view(*out_1xC);
@@ -552,6 +570,8 @@ const BackendApiV1 kBackendApi = {
     &plugin_timing_mark_end,
     &plugin_timing_report,
     &plugin_timing_prepare,
+    &plugin_add_bias_gelu_rowwise,
+    &plugin_gelu_backward,
     &plugin_fused_ops,
     &plugin_causal_attention_forward,
     &plugin_causal_attention_backward,

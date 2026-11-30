@@ -59,6 +59,11 @@ const char *op_name(OpId op) {
     return "gemm_ranked_reduce_lhs_t_accumulate";
   case OpId::LinearBackwardParamsAccumulate:
     return "linear_backward_params_accumulate";
+  case OpId::AddBiasGeluRowwise: return "add_bias_gelu_rowwise";
+  case OpId::GeluBackward: return "gelu_backward";
+  case OpId::LinearForwardGelu: return "linear_forward_gelu";
+  case OpId::LinearForwardGeluAux: return "linear_forward_gelu_aux";
+  case OpId::LinearBackwardInputDgelu: return "linear_backward_input_dgelu";
   case OpId::AdamwStep: return "adamw_step";
   case OpId::ReadFileToDevice: return "read_file2device";
   case OpId::Count: return "count";

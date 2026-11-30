@@ -34,6 +34,12 @@ inline constexpr uint32_t kFusedOpCausalAttentionBf16Act = 1u << 0;
 // linear_backward_params and linear_backward_params_accumulate. Without it,
 // Ops composes them from primitives.
 inline constexpr uint32_t kFusedOpLinear = 1u << 1;
+// Linear layers with the bias and GELU (tanh form) fused into the forward
+// GEMM, and the GELU derivative into the input-gradient GEMM, both precision
+// variants: linear_forward_gelu, linear_forward_gelu_aux and
+// linear_backward_input_dgelu. Without it, Ops composes them from GEMMs,
+// add_bias_gelu_rowwise and gelu_backward.
+inline constexpr uint32_t kFusedOpLinearGelu = 1u << 2;
 
 struct BackendApiV1 {
   uint32_t abi_version;
@@ -191,6 +197,21 @@ struct BackendApiV1 {
   void (*timing_mark_end)(void *backend);
   BackendTimingReport (*timing_report)(void *backend);
   void (*timing_prepare)(void *backend, uint64_t max_marks);
+  // GELU, tanh form: gelu(v) = 0.5 v (1 + tanh(sqrt(2/pi) (v + 0.044715 v^3))),
+  // computed in FP32 for either precision variant.
+  // x [..., C] + bias [1, C] F32 -> out = gelu(x + bias), rounded once to
+  // out's dtype; pre = x + bias, rounded once to pre's dtype (the
+  // pre-activation for gelu_backward), or not stored when pre->ptr is null.
+  // x may be the same tensor as pre or out.
+  void (*add_bias_gelu_rowwise)(void *backend, const TensorViewStruct *x,
+                                const TensorViewStruct *bias_1xC,
+                                const TensorViewStruct *pre,
+                                const TensorViewStruct *out);
+  // dx = dout * gelu'(pre), rounded once to dx's dtype; dx may be the same
+  // tensor as dout.
+  void (*gelu_backward)(void *backend, const TensorViewStruct *pre,
+                        const TensorViewStruct *dout,
+                        const TensorViewStruct *dx);
   // Optional fused ops: the kFusedOp* bits this backend implements. Null
   // (as for a table without these entries) means none.
   uint32_t (*fused_ops)(void *backend);
@@ -228,9 +249,30 @@ struct BackendApiV1 {
                                             const TensorViewStruct *dy,
                                             const TensorViewStruct *dw,
                                             const TensorViewStruct *dbias);
+  // kFusedOpLinearGelu. As linear_forward, with GELU (see
+  // add_bias_gelu_rowwise) in place of the optional ReLU.
+  void (*linear_forward_gelu)(void *backend, const TensorViewStruct *x,
+                              const TensorViewStruct *w,
+                              const TensorViewStruct *bias,
+                              const TensorViewStruct *out);
+  // As linear_forward_gelu, and aux [..., out] = x w + bias, rounded once to
+  // aux's dtype (the pre-activation for linear_backward_input_dgelu).
+  void (*linear_forward_gelu_aux)(void *backend, const TensorViewStruct *x,
+                                  const TensorViewStruct *w,
+                                  const TensorViewStruct *bias,
+                                  const TensorViewStruct *out,
+                                  const TensorViewStruct *aux);
+  // dy [..., out], w [in, out], aux [..., in] (the pre-activation that
+  // linear_forward_gelu_aux stored for this layer's input) -> dx [..., in] =
+  // (dy w^T) * gelu'(aux), the product in FP32 and dx rounded once.
+  void (*linear_backward_input_dgelu)(void *backend,
+                                      const TensorViewStruct *dy,
+                                      const TensorViewStruct *w,
+                                      const TensorViewStruct *aux,
+                                      const TensorViewStruct *dx);
 };
 
-inline constexpr uint32_t kBackendApiVersion = 26;
+inline constexpr uint32_t kBackendApiVersion = 27;
 
 extern "C" {
 typedef const BackendApiV1 *(*BackendGetApiFn)();

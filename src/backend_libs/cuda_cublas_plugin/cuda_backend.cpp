@@ -331,6 +331,39 @@ public:
         : launch_relu_backward_inplace_f32(preact, dout_dx);
   }
 
+  void add_bias_gelu_rowwise(const TensorView &x, const TensorView &bias_1xC,
+                             TensorView &pre, TensorView &out) override {
+    const PrecisionVariant variant = precision_variant_of(x);
+    const DType act = activation_dtype(variant);
+    check_cuda_row_major(x, {act}, "add_bias_gelu_rowwise(x)");
+    check_cuda_row_major(bias_1xC, {DType::F32}, "add_bias_gelu_rowwise(bias)");
+    if (pre.data() != nullptr) {
+      check_cuda_row_major(pre, {act}, "add_bias_gelu_rowwise(pre)");
+    }
+    check_cuda_row_major(out, {act}, "add_bias_gelu_rowwise(out)");
+    if (tensor_rows(out) == 0 || tensor_cols(out) == 0) {
+      return;
+    }
+    variant == PrecisionVariant::Bf16Act
+        ? launch_add_bias_gelu_rowwise_bf16act(x, bias_1xC, pre, out)
+        : launch_add_bias_gelu_rowwise_f32(x, bias_1xC, pre, out);
+  }
+
+  void gelu_backward(const TensorView &pre, const TensorView &dout,
+                     TensorView &dx) override {
+    const PrecisionVariant variant = precision_variant_of(pre);
+    const DType act = activation_dtype(variant);
+    check_cuda_row_major(pre, {act}, "gelu_backward(pre)");
+    check_cuda_row_major(dout, {act}, "gelu_backward(dout)");
+    check_cuda_row_major(dx, {act}, "gelu_backward(dx)");
+    if (tensor_rows(dx) == 0 || tensor_cols(dx) == 0) {
+      return;
+    }
+    variant == PrecisionVariant::Bf16Act
+        ? launch_gelu_backward_bf16act(pre, dout, dx)
+        : launch_gelu_backward_f32(pre, dout, dx);
+  }
+
   void row_sum(const TensorView &x, TensorView &out_1xC) override {
     // x is an activation gradient; out_1xC a bias gradient (F32).
     const PrecisionVariant variant = precision_variant_of(x);

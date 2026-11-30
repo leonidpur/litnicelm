@@ -11,6 +11,21 @@
 namespace cuda_cublas_plugin {
 namespace {
 
+// GELU, tanh form, and its derivative, in FP32 for both variants.
+constexpr float kGeluSqrt2OverPi = 0.7978845608028654f;
+constexpr float kGeluCubic = 0.044715f;
+
+__device__ float gelu_tanh(float v) {
+  const float t = tanhf(kGeluSqrt2OverPi * (v + kGeluCubic * v * v * v));
+  return 0.5f * v * (1.0f + t);
+}
+
+__device__ float gelu_tanh_grad(float v) {
+  const float t = tanhf(kGeluSqrt2OverPi * (v + kGeluCubic * v * v * v));
+  return 0.5f * (1.0f + t) + 0.5f * v * (1.0f - t * t) * kGeluSqrt2OverPi *
+                                 (1.0f + 3.0f * kGeluCubic * v * v);
+}
+
 __global__ void fill_f32(KernelTensorView t, float value) {
   const int c = blockIdx.x * blockDim.x + threadIdx.x;
   if (c >= t.cols) {
@@ -184,6 +199,44 @@ __global__ void relu_backward_inplace_f32(KernelTensorView preact,
       reinterpret_cast<const float *>(row_ptr(preact, r));
   float *dout_dx_row = reinterpret_cast<float *>(row_ptr_mut(dout_dx, r));
   dout_dx_row[c] = preact_row[c] > 0.0f ? dout_dx_row[c] : 0.0f;
+}
+
+// pre is written only when store_pre (it may then alias x).
+__global__ void add_bias_gelu_rowwise_f32(KernelTensorView x,
+                                          KernelTensorView bias,
+                                          KernelTensorView pre, bool store_pre,
+                                          KernelTensorView out) {
+  const int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (c >= out.cols) {
+    return;
+  }
+  const int r = grid_row();
+  if (r >= out.rows) {
+    return;
+  }
+  const float *x_row = reinterpret_cast<const float *>(row_ptr(x, r));
+  const float *bias_row = reinterpret_cast<const float *>(row_ptr(bias, 0));
+  const float value = x_row[c] + bias_row[c];
+  if (store_pre) {
+    reinterpret_cast<float *>(row_ptr_mut(pre, r))[c] = value;
+  }
+  reinterpret_cast<float *>(row_ptr_mut(out, r))[c] = gelu_tanh(value);
+}
+
+__global__ void gelu_backward_f32(KernelTensorView pre, KernelTensorView dout,
+                                  KernelTensorView dx) {
+  const int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (c >= dx.cols) {
+    return;
+  }
+  const int r = grid_row();
+  if (r >= dx.rows) {
+    return;
+  }
+  const float *pre_row = reinterpret_cast<const float *>(row_ptr(pre, r));
+  const float *dout_row = reinterpret_cast<const float *>(row_ptr(dout, r));
+  float *dx_row = reinterpret_cast<float *>(row_ptr_mut(dx, r));
+  dx_row[c] = dout_row[c] * gelu_tanh_grad(pre_row[c]);
 }
 
 __global__ void transpose_f32(KernelTensorView x, KernelTensorView out) {
@@ -456,6 +509,54 @@ __global__ void relu_backward_inplace_bf16act(KernelTensorView preact,
   }
 }
 
+// x + bias and GELU in FP32; pre and out each rounded once. pre is written
+// only when store_pre (it may then alias x).
+__global__ void add_bias_gelu_rowwise_bf16act(KernelTensorView x,
+                                              KernelTensorView bias,
+                                              KernelTensorView pre,
+                                              bool store_pre,
+                                              KernelTensorView out) {
+  const int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (c >= out.cols) {
+    return;
+  }
+  const int r = grid_row();
+  if (r >= out.rows) {
+    return;
+  }
+  const __nv_bfloat16 *x_row =
+      reinterpret_cast<const __nv_bfloat16 *>(row_ptr(x, r));
+  const float *bias_row = reinterpret_cast<const float *>(row_ptr(bias, 0));
+  const float value = __bfloat162float(x_row[c]) + bias_row[c];
+  if (store_pre) {
+    reinterpret_cast<__nv_bfloat16 *>(row_ptr_mut(pre, r))[c] =
+        __float2bfloat16(value);
+  }
+  reinterpret_cast<__nv_bfloat16 *>(row_ptr_mut(out, r))[c] =
+      __float2bfloat16(gelu_tanh(value));
+}
+
+__global__ void gelu_backward_bf16act(KernelTensorView pre,
+                                      KernelTensorView dout,
+                                      KernelTensorView dx) {
+  const int c = blockIdx.x * blockDim.x + threadIdx.x;
+  if (c >= dx.cols) {
+    return;
+  }
+  const int r = grid_row();
+  if (r >= dx.rows) {
+    return;
+  }
+  const __nv_bfloat16 *pre_row =
+      reinterpret_cast<const __nv_bfloat16 *>(row_ptr(pre, r));
+  const __nv_bfloat16 *dout_row =
+      reinterpret_cast<const __nv_bfloat16 *>(row_ptr(dout, r));
+  __nv_bfloat16 *dx_row =
+      reinterpret_cast<__nv_bfloat16 *>(row_ptr_mut(dx, r));
+  dx_row[c] = __float2bfloat16(__bfloat162float(dout_row[c]) *
+                               gelu_tanh_grad(__bfloat162float(pre_row[c])));
+}
+
 __global__ void apply_causal_mask_inplace_bf16act(KernelTensorView scores,
                                                   float neg_inf) {
   const int c = blockIdx.x * blockDim.x + threadIdx.x;
@@ -612,6 +713,29 @@ void launch_relu_backward_inplace_f32(const TensorView &preact,
   check_kernel_launch("relu_backward_inplace_f32");
 }
 
+void launch_add_bias_gelu_rowwise_f32(const TensorView &x,
+                                      const TensorView &bias, TensorView &pre,
+                                      TensorView &out) {
+  const RowsColsLaunch launch =
+      rows_cols_launch(tensor_rows(out), tensor_cols(out));
+  const bool store_pre = pre.data() != nullptr;
+  add_bias_gelu_rowwise_f32<<<launch.grid, launch.block>>>(
+      to_kernel_tensor_view(x), to_kernel_tensor_view(bias),
+      to_kernel_tensor_view(store_pre ? pre : out), store_pre,
+      to_kernel_tensor_view(out));
+  check_kernel_launch("add_bias_gelu_rowwise_f32");
+}
+
+void launch_gelu_backward_f32(const TensorView &pre, const TensorView &dout,
+                              TensorView &dx) {
+  const RowsColsLaunch launch =
+      rows_cols_launch(tensor_rows(dx), tensor_cols(dx));
+  gelu_backward_f32<<<launch.grid, launch.block>>>(
+      to_kernel_tensor_view(pre), to_kernel_tensor_view(dout),
+      to_kernel_tensor_view(dx));
+  check_kernel_launch("gelu_backward_f32");
+}
+
 void launch_transpose(const TensorView &x, TensorView &out) {
   const dim3 block(kTileDim, kTileDim);
   const dim3 grid(
@@ -748,6 +872,29 @@ void launch_relu_backward_inplace_bf16act(const TensorView &preact,
   relu_backward_inplace_bf16act<<<launch.grid, launch.block>>>(
       to_kernel_tensor_view(preact), to_kernel_tensor_view(dout_dx));
   check_kernel_launch("relu_backward_inplace_bf16act");
+}
+
+void launch_add_bias_gelu_rowwise_bf16act(const TensorView &x,
+                                          const TensorView &bias,
+                                          TensorView &pre, TensorView &out) {
+  const RowsColsLaunch launch =
+      rows_cols_launch(tensor_rows(out), tensor_cols(out));
+  const bool store_pre = pre.data() != nullptr;
+  add_bias_gelu_rowwise_bf16act<<<launch.grid, launch.block>>>(
+      to_kernel_tensor_view(x), to_kernel_tensor_view(bias),
+      to_kernel_tensor_view(store_pre ? pre : out), store_pre,
+      to_kernel_tensor_view(out));
+  check_kernel_launch("add_bias_gelu_rowwise_bf16act");
+}
+
+void launch_gelu_backward_bf16act(const TensorView &pre,
+                                  const TensorView &dout, TensorView &dx) {
+  const RowsColsLaunch launch =
+      rows_cols_launch(tensor_rows(dx), tensor_cols(dx));
+  gelu_backward_bf16act<<<launch.grid, launch.block>>>(
+      to_kernel_tensor_view(pre), to_kernel_tensor_view(dout),
+      to_kernel_tensor_view(dx));
+  check_kernel_launch("gelu_backward_bf16act");
 }
 
 void launch_apply_causal_mask_inplace_bf16act(TensorView &scores,
