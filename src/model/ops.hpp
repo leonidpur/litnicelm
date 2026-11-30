@@ -7,6 +7,12 @@
 #include "backend/device_backend.hpp"
 #include "tensor.hpp"
 
+#include <cstdint>
+
+// What Ops::linear_forward applies after the bias, before out's single
+// rounding.
+enum class Epilogue : uint32_t { None, Relu };
+
 class Ops {
 public:
   explicit Ops(DeviceBackend &device_backend);
@@ -121,11 +127,12 @@ public:
                                  const TensorView &dout,
                                  const TensorView &stats, int64_t n_heads,
                                  float scale, TensorView &dqkv) const;
-  // out [..., out] = x [..., in] w [in, out] + bias [1, out], then ReLU if
-  // relu. The backend's fused op (kFusedOpLinear) when it has one, else
-  // gemm_ranked_matrix_rhs and add_bias_(relu_)rowwise.
+  // out [..., out] = x [..., in] w [in, out] + bias [1, out], then the
+  // epilogue's activation. The backend's fused op (kFusedOpLinear) when it
+  // has one, else gemm_ranked_matrix_rhs and add_bias_(relu_)rowwise.
   void linear_forward(const TensorView &x, const TensorView &w,
-                      const TensorView &bias, bool relu, TensorView &out) const;
+                      const TensorView &bias, Epilogue epilogue,
+                      TensorView &out) const;
   // dw = x^T dy, dbias = column sums of dy (overwritten). The fused op when
   // the backend has kFusedOpLinear, else gemm_ranked_reduce_lhs_t and row_sum.
   void linear_backward_params(const TensorView &x, const TensorView &dy,

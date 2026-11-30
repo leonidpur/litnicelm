@@ -36,8 +36,8 @@ void FusedLinearFFN::forward(const TensorView &x, TensorView &out) {
       x, out, static_cast<int64_t>(cfg_.model.d_model), "FusedLinearFFN");
   TensorView h = tensorStore_.temp_ffn_h(idx_, dims.batch_size, dims.seq_len);
 
-  ops_.linear_forward(x, params_.w1.compute_weight, params_.w1.bias, true, h);
-  ops_.linear_forward(h, params_.w2.compute_weight, params_.w2.bias, false, out);
+  ops_.linear_forward(x, params_.w1.compute_weight, params_.w1.bias, Epilogue::Relu, h);
+  ops_.linear_forward(h, params_.w2.compute_weight, params_.w2.bias, Epilogue::None, out);
 
   cache_x_ = x;
   cache_h_ = h;

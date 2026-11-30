@@ -483,7 +483,7 @@ void test_projection(DeviceBackend &backend, const Ops &ops, ProjectionSlot kind
   std::unique_ptr<IOutputProjection> out_node;
   if (relu) {
     const LinearParams p = linear.params();
-    ops.linear_forward(x_buf.view(), p.compute_weight, p.bias, true, y);
+    ops.linear_forward(x_buf.view(), p.compute_weight, p.bias, Epilogue::Relu, y);
   } else if (kind == ProjectionSlot::Qkv) {
     qkv_node = fused_linear
                    ? std::unique_ptr<IQkvProjection>(

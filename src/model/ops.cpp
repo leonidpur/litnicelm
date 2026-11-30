@@ -430,8 +430,9 @@ void Ops::causal_attention_backward(const TensorView &qkv, const TensorView &out
 }
 
 void Ops::linear_forward(const TensorView &x, const TensorView &w,
-                         const TensorView &bias, bool relu,
+                         const TensorView &bias, Epilogue epilogue,
                          TensorView &out) const {
+  const bool relu = epilogue == Epilogue::Relu;
   if ((device_backend_.fused_ops() & kFusedOpLinear) == 0) {
     gemm_ranked_matrix_rhs(x, w, out);
     if (relu) {
