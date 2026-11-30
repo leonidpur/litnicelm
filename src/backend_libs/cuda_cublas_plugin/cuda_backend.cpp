@@ -776,7 +776,7 @@ public:
   }
 
   uint32_t fused_ops() const override {
-    return kFusedOpLinear |
+    return kFusedOpLinear | kFusedOpLinearGelu |
            (CudnnAttention::available() ? kFusedOpCausalAttentionBf16Act : 0u);
   }
 
@@ -800,6 +800,41 @@ public:
     gemm_ranked_matrix_rhs(x, w, out);
     relu ? add_bias_relu_rowwise_inplace(out, bias)
          : add_bias_rowwise(out, bias, out);
+  }
+
+  void linear_forward_gelu(const TensorView &x, const TensorView &w,
+                           const TensorView &bias, TensorView &out) override {
+    TensorView no_aux;
+    run_linear_forward_gelu(x, w, bias, out, no_aux);
+  }
+
+  void linear_forward_gelu_aux(const TensorView &x, const TensorView &w,
+                               const TensorView &bias, TensorView &out,
+                               TensorView &aux) override {
+    check_cuda_row_major(aux, {activation_dtype(precision_variant_of(x))},
+                         "linear_forward_gelu_aux(aux)");
+    run_linear_forward_gelu(x, w, bias, out, aux);
+  }
+
+  // cuBLASLt with the DGELU epilogue; else the GEMM into dx and
+  // gelu_backward in place.
+  void linear_backward_input_dgelu(const TensorView &dy, const TensorView &w,
+                                   const TensorView &aux,
+                                   TensorView &dx) override {
+    const PrecisionVariant variant = precision_variant_of(dy);
+    const DType act = activation_dtype(variant);
+    check_cuda_row_major(dy, {act}, "linear_backward_input_dgelu(dy)");
+    check_cuda_row_major(w, {act}, "linear_backward_input_dgelu(w)");
+    check_cuda_row_major(aux, {act}, "linear_backward_input_dgelu(aux)");
+    check_cuda_row_major(dx, {act}, "linear_backward_input_dgelu(dx)");
+    if (tensor_rows(dx) == 0 || tensor_cols(dx) == 0) {
+      return;
+    }
+    if (lt_linear().try_backward_input_dgelu(dy, w, aux, dx)) {
+      return;
+    }
+    gemm_ranked_matrix_rhs_t(dy, w, dx);
+    gelu_backward(aux, dx, dx);
   }
 
   void linear_backward_params(const TensorView &x, const TensorView &dy,
@@ -1055,6 +1090,32 @@ private:
 
   // dw = x^T dy, or dw += x^T dy when accumulating; dbias = column sums of
   // dy either way.
+  // cuBLASLt with GELU_BIAS (empty aux) or GELU_AUX_BIAS; else the GEMM
+  // (into aux when there is one) and add_bias_gelu_rowwise.
+  void run_linear_forward_gelu(const TensorView &x, const TensorView &w,
+                               const TensorView &bias, TensorView &out,
+                               TensorView &aux) {
+    const PrecisionVariant variant = precision_variant_of(x);
+    const DType act = activation_dtype(variant);
+    check_cuda_row_major(x, {act}, "linear_forward_gelu(x)");
+    check_cuda_row_major(w, {act}, "linear_forward_gelu(w)");
+    check_cuda_row_major(bias, {DType::F32}, "linear_forward_gelu(bias)");
+    check_cuda_row_major(out, {act}, "linear_forward_gelu(out)");
+    if (tensor_rows(out) == 0 || tensor_cols(out) == 0) {
+      return;
+    }
+    if (lt_linear().try_forward_gelu(x, w, bias, out, aux)) {
+      return;
+    }
+    if (aux.data() != nullptr) {
+      gemm_ranked_matrix_rhs(x, w, aux);
+      add_bias_gelu_rowwise(aux, bias, aux, out);
+      return;
+    }
+    gemm_ranked_matrix_rhs(x, w, out);
+    add_bias_gelu_rowwise(out, bias, aux, out);
+  }
+
   void run_linear_backward_params(const TensorView &x, const TensorView &dy,
                                   TensorView &dw, TensorView &dbias,
                                   bool accumulate) {

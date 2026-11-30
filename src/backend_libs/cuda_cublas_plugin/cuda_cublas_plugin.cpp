@@ -479,6 +479,37 @@ void plugin_linear_backward_params_accumulate(void *backend,
       to_tensor_view(*x), to_tensor_view(*dy), dw_view, dbias_view);
 }
 
+void plugin_linear_forward_gelu(void *backend, const TensorViewStruct *x,
+                                const TensorViewStruct *w,
+                                const TensorViewStruct *bias,
+                                const TensorViewStruct *out) {
+  TensorView out_view = to_tensor_view(*out);
+  backend_from_opaque(backend).linear_forward_gelu(
+      to_tensor_view(*x), to_tensor_view(*w), to_tensor_view(*bias), out_view);
+}
+
+void plugin_linear_forward_gelu_aux(void *backend, const TensorViewStruct *x,
+                                    const TensorViewStruct *w,
+                                    const TensorViewStruct *bias,
+                                    const TensorViewStruct *out,
+                                    const TensorViewStruct *aux) {
+  TensorView out_view = to_tensor_view(*out);
+  TensorView aux_view = to_tensor_view(*aux);
+  backend_from_opaque(backend).linear_forward_gelu_aux(
+      to_tensor_view(*x), to_tensor_view(*w), to_tensor_view(*bias), out_view,
+      aux_view);
+}
+
+void plugin_linear_backward_input_dgelu(void *backend,
+                                        const TensorViewStruct *dy,
+                                        const TensorViewStruct *w,
+                                        const TensorViewStruct *aux,
+                                        const TensorViewStruct *dx) {
+  TensorView dx_view = to_tensor_view(*dx);
+  backend_from_opaque(backend).linear_backward_input_dgelu(
+      to_tensor_view(*dy), to_tensor_view(*w), to_tensor_view(*aux), dx_view);
+}
+
 uint32_t plugin_precision_variants(void *backend) {
   return backend_from_opaque(backend).precision_variants();
 }
@@ -578,6 +609,9 @@ const BackendApiV1 kBackendApi = {
     &plugin_linear_forward,
     &plugin_linear_backward_params,
     &plugin_linear_backward_params_accumulate,
+    &plugin_linear_forward_gelu,
+    &plugin_linear_forward_gelu_aux,
+    &plugin_linear_backward_input_dgelu,
 };
 
 } // namespace
