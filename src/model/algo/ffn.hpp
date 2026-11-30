@@ -17,7 +17,10 @@
 class TrainingDiagnosticsController;
 
 // Feed-Forward Network for one transformer layer:
-// out = W2 * relu(W1*x + b1) + b2   (applied over [B, S, D] logical activations)
+// out = W2 * act(W1*x + b1) + b2   (applied over [B, S, D] logical activations)
+// with act ReLU (Epilogue::Relu) or GELU, tanh form (Epilogue::GeluTanh), from
+// unfused ops: the bias is added after the GEMM, and act and its gradient
+// are separate ops on the pre-activation h.
 //
 // Parameter naming assumed from the named parameter layout:
 //   layer{idx}.ffn_w1 : [D, F]
@@ -27,7 +30,8 @@ class TrainingDiagnosticsController;
 class FFN : public IFFN {
 public:
   FFN(int layer_index, const Config &cfg, TensorStore &tensor_store,
-      GradientStore *gradient_store, const Ops &ops);
+      GradientStore *gradient_store, const Ops &ops,
+      Epilogue activation = Epilogue::Relu);
   void set_observer(ITrainingObserver *observer) override;
   void set_diagnostics(TrainingDiagnosticsController *diagnostics) override;
 
@@ -44,6 +48,7 @@ protected:
   TensorStore &tensorStore_;
   GradientStore *gradientStore_ = nullptr;
   const Ops &ops_;
+  Epilogue activation_;
   TrainingDiagnosticsController *diagnostics_ = nullptr;
   TensorView cache_x_;
   TensorView cache_h_;

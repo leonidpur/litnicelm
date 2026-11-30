@@ -11,12 +11,17 @@
 #include <cstring>
 
 FFN::FFN(int layer_index, const Config &cfg, TensorStore &tensor_store,
-         GradientStore *gradient_store, const Ops &ops)
+         GradientStore *gradient_store, const Ops &ops, Epilogue activation)
     : idx_(layer_index),
       cfg_(cfg),
       tensorStore_(tensor_store),
       gradientStore_(gradient_store),
-      ops_(ops) {
+      ops_(ops),
+      activation_(activation) {
+  checker().check(CheckKind::Contract,
+                  activation_ == Epilogue::Relu ||
+                      activation_ == Epilogue::GeluTanh,
+                  "FFN", "activation must be ReLU or GELU (tanh)");
   check_contract();
 }
 
@@ -58,8 +63,13 @@ void FFN::forward(const TensorView &x, TensorView &out) {
   TensorView a = tensorStore_.temp_ffn_a(idx_, batch_size, seq_len);
 
   ops_.gemm_ranked_matrix_rhs(x, compute_W1, h);
-  ops_.add_bias_rowwise(h, b1, h);
-  ops_.relu(h, a);
+  if (activation_ == Epilogue::GeluTanh) {
+    // h = x W1 + b1 (the pre-activation), a = gelu(h).
+    ops_.add_bias_gelu_rowwise(h, b1, h, a);
+  } else {
+    ops_.add_bias_rowwise(h, b1, h);
+    ops_.relu(h, a);
+  }
   ops_.gemm_ranked_matrix_rhs(a, compute_W2, out);
   ops_.add_bias_rowwise(out, b2, out);
 
@@ -94,7 +104,11 @@ void FFN::backward(const TensorView &dout, TensorView &dx) {
   diagnostics_->bk_ffn_da(idx_, da);
 
   TensorView dh = tensorStore_.temp_ffn_dh(idx_, batch_size, seq_len);
-  ops_.relu_backward(cache_h_, da, dh);
+  if (activation_ == Epilogue::GeluTanh) {
+    ops_.gelu_backward(cache_h_, da, dh);
+  } else {
+    ops_.relu_backward(cache_h_, da, dh);
+  }
   diagnostics_->bk_ffn_dh(idx_, dh);
 
   TensorView dW1 = gradientStore_->grad_for_param(W1);

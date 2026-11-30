@@ -136,7 +136,7 @@ std::unique_ptr<IFFN> ModelAlgoFactory::create_ffn(
   switch (cfg_.ffn_impl) {
   case FFNImplKind::Reference:
     return std::make_unique<FFN>(layer_index, cfg, tensor_store, gradient_store,
-                                 ops);
+                                 ops, Epilogue::Relu);
   case FFNImplKind::FusedBiasRelu:
     return std::make_unique<FusedBiasReluFFN>(
         layer_index, cfg, tensor_store, gradient_store, ops);
