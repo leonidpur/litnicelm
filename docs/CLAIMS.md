@@ -244,8 +244,11 @@ locked-clock publication run; each lists its evidence.
 
 ## TinyStories demo model: shared conditions (C11-C15)
 
-These entries back the model card of
-[LeonidP31/litnicelm-tinystories-29m](https://huggingface.co/LeonidP31/litnicelm-tinystories-29m).
+These entries back the v1 model card of
+[LeonidP31/litnicelm-tinystories-29m](https://huggingface.co/LeonidP31/litnicelm-tinystories-29m)
+and describe v1 (the ts10 model: 10% of the data, 2 epochs) at Hub revision
+[`a128423eb728ec9c1f3379e7d876cc365deec7d2`](https://huggingface.co/LeonidP31/litnicelm-tinystories-29m/tree/a128423eb728ec9c1f3379e7d876cc365deec7d2).
+The repository's main branch now holds v2 (C19-C21).
 
 - **Model:** checkpoint
   `ts10_spm4096_seq512_l8_d512_b16_rope_val_cosine_e2_16mix_max_fused_best.ckpt`
@@ -510,9 +513,9 @@ These entries back the model card of
   - tsfull: checkpoint
     `tsfull_spm4096_seq512_l8_d512_b16x4_rope_val_cosine_e1_16mix_max_fused_best.ckpt`
     (trained 2026-11-29, run id `20261129-171456-3e8d_…`, config untracked
-    in `conf/local/tinystories/`), built from source identical to commit
-    badf550 (the binary's embedded label is `4cfc0dd`, dirty: it was built
-    from the uncommitted changes later committed as d1d6682 and badf550);
+    in `conf/local/tinystories/`), built from commit 4cfc0dd plus
+    uncommitted changes, later committed as d1d6682 and badf550 (the
+    binary's embedded label is `4cfc0dd`, dirty);
     export `model.safetensors` sha256
     `e83339deedf5df019d043b64ca9a1a903c8d6667f857cfbca0d587aa43d12733`.
 - **Standard:** Bits per byte, the tokenizer-independent measure of
@@ -538,3 +541,121 @@ These entries back the model card of
 - **Reproduce:** not possible from a fresh clone (data, checkpoints, exports
   and scripts are on the external SSD); the commands are in
   `/mnt/ext_ssd/litnicelm/tinystories/exports/bpb_20261129/README.md`.
+
+## TinyStories demo model v2: shared conditions (C19-C21)
+
+These entries back the v2 model card on the main branch of
+[LeonidP31/litnicelm-tinystories-29m](https://huggingface.co/LeonidP31/litnicelm-tinystories-29m)
+(the tsfull model). v1 (C11-C15) stays at Hub revision `a128423`.
+
+- **Model:** checkpoint
+  `tsfull_spm4096_seq512_l8_d512_b16x4_rope_val_cosine_e1_16mix_max_fused_best.ckpt`
+  (format v7, trained 2026-11-29, run id `20261129-171456-3e8d_…`), config
+  `conf/local/tinystories/tsfull_spm4096_seq512_l8_d512_b16x4_rope_val_cosine_e1_16mix_max_fused.yaml`
+  (untracked; published with the model, its paths relative to the work
+  root). Built from commit 4cfc0dd plus uncommitted changes, later committed
+  as d1d6682 and badf550. The training run recorded no Git commit (only the
+  runs tracking sink records build info, and it was not enabled); the
+  binary's embedded label is `4cfc0dd`, dirty.
+- **Export:** `litnicelm export` of the best checkpoint (best and latest are
+  byte-identical); `model.safetensors` sha256
+  `e83339deedf5df019d043b64ca9a1a903c8d6667f857cfbca0d587aa43d12733`.
+- **Environment:** NVIDIA GeForce RTX 4070 Laptop GPU; PyTorch
+  2.15.0+cu132, safetensors 0.8.0 (`.venv`). "FP32" and "BF16 autocast" as
+  in C11-C15.
+- **Evidence:** outside the repository, in
+  `/mnt/ext_ssd/litnicelm/tinystories/exports/`: `verification_20261129_tsfull/`
+  (`$T`), `tsfull_model_card_20261130/` (`$K`), and the run log
+  `/mnt/ext_ssd/litnicelm/logs/2026-11-29/20261129-171456-3e8d_train.log`.
+- **Reproduce:** not possible from a fresh clone (data, checkpoint and
+  scripts are on the external SSD). Below, `$F` is the config, `$X` the
+  export or downloaded repo directory.
+
+## C19: The v2 demo model and how it was trained
+
+- **Claim:** v2 has C12's architecture and tokenizer: 29,414,400 FP32
+  parameters; 8 layers, 8 heads, d_model 512, d_ff 2048, pre-LayerNorm,
+  RoPE base 10000, ReLU MLP, untied LM head without bias, context 512; the
+  same `spm.model` (sha256
+  `0788bf7952e872981d1ee79dde6458f5102b3259ecb7ea6012b25c612f056d83`),
+  trained on the first 19,999,583 bytes of `TinyStoriesV2-GPT4-train.txt`.
+  It was trained by LitniceLM on the whole `TinyStoriesV2-GPT4-train.txt`
+  (2,227,753,162 bytes, 577,607,586 tokens; 1% held out) for 1 epoch:
+  17,440 optimizer steps of 4 batches of 16 × 512 tokens (69,759 batches,
+  571,465,728 tokens; the last step has 3 batches), AdamW (0.9, 0.95, eps
+  1e-8, weight decay 0), clip 1.0, LR 6e-4 with 500 warm-up steps and cosine
+  decay to 6e-5, `preset: max_fused`, `precision: bf16_mixed`. Best
+  validation loss 1.1196541 on the held-out 1% (5,406,720 tokens), at epoch
+  1. Its card samples show the limitations the card lists: a story
+  consistency slip (sampled sample 1: Ben says the animal bit him, which the
+  story never told), a greedy loop (greedy sample 3) and greedy text running
+  past `<|endoftext|>` (greedy samples 1 and 2).
+- **Conditions:** Held-out split as C12 (the last 8,192-token chunk of every
+  100). Single run; no seed variance measured. Provenance as the shared
+  conditions above.
+- **Standard:** The checkpoint header (parameter bytes / 4, step, epoch, best
+  loss and its flags), the config, the training log, and `sha256sum` of the
+  tokenizer against C12's.
+- **Evidence:** `$K/checkpoint_header.txt`, `$K/verify_export.txt`,
+  `$T/README.md`, the run log, the journal
+  `/mnt/ext_ssd/litnicelm/tinystories/tsfull_spm4096_seq512_l8_d512_b16x4_rope_val_cosine_e1_16mix_max_fused_journal.txt`.
+- **Reproduce:**
+
+  ```bash
+  ./build/litnicelm train --config $F
+  ./build/litnicelm export --config $F --out $X
+  .venv/bin/python tools/hf_upload/verify_export.py $X
+  ```
+
+## C20: v2 loss on the official TinyStories validation set, and validation-loss parity
+
+- **Claim:** On the official `TinyStoriesV2-GPT4-valid.txt` (5,832,704
+  predicted tokens), the v2 export gives a mean cross-entropy of 1.1162721
+  per SentencePiece-4096 token in FP32 and 1.1163574 under BF16 autocast. On
+  its held-out 1% (660 batches, 5,406,720 tokens), PyTorch gives 1.1195409
+  in FP32 and 1.1196420 under BF16 autocast, against 1.1196541 recorded by
+  LitniceLM in `bf16_mixed`: absolute differences 1.13e-4 and 1.21e-5.
+- **Conditions:** As C14 (the same tokenized file, sha256
+  `2186435d9982085350546abc346630c955a9293441bc4aef09632c08eac493a5`;
+  windows of 512 at stride 512, whole batches of 16, mean of batch means)
+  and C13 (the split and batches of `Trainer::evaluate`). Not part of the
+  training input.
+- **Standard:** PyTorch `F.cross_entropy` on the safetensors weights, loaded
+  by `tools/litnicelm_vs_pytorch/litnicelm_torch.py` at bfa2b38.
+- **Evidence:**
+  `/mnt/ext_ssd/litnicelm/logs/2026-11-29_official-valid/tsfull_official_valid_after_fix.txt`,
+  `…/official_valid_sha256.txt`, `$K/checkpoint_header.txt`.
+- **Reproduce:**
+
+  ```bash
+  .venv/bin/python /mnt/ext_ssd/litnicelm/tinystories/exports/verification_20261125/official_valid_loss.py $X $F /mnt/ext_ssd/litnicelm/tinystories/tinystories-v2-official-valid-spm4096_tokenized_dataset.bin
+  ```
+
+## C21: v2 greedy generation matches PyTorch in FP32; card samples
+
+- **Claim:** For the prompts "Once upon a time", "One day, a little dog
+  named Max" and "Lily and Ben went to the park", 200 greedy tokens each,
+  `litnicelm infer --temp 0` in FP32 and the PyTorch reference in FP32 on
+  the v2 export produce identical text (3 of 3); the smallest top-1 minus
+  top-2 probability margin over the 600 steps is 0.00066. The card's greedy
+  samples are these outputs (samples 1 and 2 cut at the first
+  `<|endoftext|>`). Its sampled samples are `litnicelm infer` in FP32 with
+  temperature 0.8, top-p 0.95, top-k 0, seed 12345, 200 tokens (samples 2
+  and 3 cut at the first `<|endoftext|>`); two runs per prompt gave
+  identical text.
+- **Conditions:** LitniceLM FP32 from `$T/tsfull_fp32_infer.yaml` (the
+  training config with `precision: fp32` and `preset: portable_fused`).
+  Prompt ids from `litnicelm encode`; the PyTorch loop mirrors
+  `generate_text`. `bf16_mixed` greedy decoding was not compared for v2.
+  Sampled text depends on LitniceLM's sampler (`std::mt19937`,
+  `std::discrete_distribution`), so other implementations do not reproduce
+  it; its reproducibility was checked on one machine.
+- **Standard:** Token-by-token comparison with PyTorch FP32 greedy decoding
+  on the exported weights; `cmp` of repeated sampled runs.
+- **Evidence:** `$T/greedy_parity_fp32.json`, `$T/greedy_parity_fp32.log`,
+  `$K/samples/text_{1,2,3}_{a,b}.txt`.
+- **Reproduce:** the greedy commands in `$T/README.md`, and
+
+  ```bash
+  ./build/litnicelm infer --config $K/samples/tsfull_fp32_infer.yaml --prompt "Once upon a time" --max_new 200 --temp 0.8 --top_p 0.95 --seed 12345
+  ```
