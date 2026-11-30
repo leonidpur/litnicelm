@@ -166,6 +166,9 @@ struct ModelConfig {
   // with_tokenizer_vocab_size(). Until then it holds tokenizer.target_vocab_size.
   uint32_t vocab_size;
   uint32_t max_seq_len;
+  // The FFN activation: relu, or gelu_tanh (GELU in tanh form, Hugging Face
+  // gelu_new).
+  std::string activation = "relu";
 };
 
 struct MemoryConfig {

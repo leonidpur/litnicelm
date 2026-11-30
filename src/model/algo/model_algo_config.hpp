@@ -70,7 +70,8 @@ struct ModelAlgoConfig {
   // model_algo.preset, when set, chooses attention, projections, FFN and
   // output head; it then requires model_algo.attention,
   // model_algo.projections, model_algo.ffn and model_algo.output_head at
-  // their defaults.
+  // their defaults. model.activation gelu_tanh needs an FFN that has it
+  // (reference or fused_linear, so also the presets).
   static ModelAlgoConfig from_config(const Config &cfg);
 
   // The config names, in listing order; parsing accepts exactly these.
@@ -86,8 +87,14 @@ struct ModelAlgoConfig {
   static const std::vector<std::string> &output_head_names();
   static const std::string &attention_name(AttentionImplKind kind);
   static const std::string &ffn_name(FFNImplKind kind);
+  static const std::vector<std::string> &activation_names();
+  static const std::string &activation_name(ActivationKind kind);
   static const std::string &projection_name(ProjectionKind kind);
   static const std::string &output_head_name(OutputHeadKind kind);
   // The attention a composition's core corresponds to.
   static AttentionImplKind attention_of(AttentionCoreKind core);
+
+private:
+  // Every name parsed to its kind; combinations not yet checked.
+  static ModelAlgoConfig parse_kinds(const Config &cfg);
 };

@@ -167,6 +167,11 @@ void write_weights(const LoadedCheckpoint &model, const fs::path &file) {
 // config.json, tokenizer/
 // ---------------------------------------------------------------------------
 
+// model.activation as Hugging Face names it: gelu_tanh is GPT-2's gelu_new.
+std::string hf_activation_function(const Config &cfg) {
+  return cfg.model.activation == "gelu_tanh" ? "gelu_new" : cfg.model.activation;
+}
+
 std::string config_json(const Config &cfg) {
   const std::string &pos = cfg.model_algo.position_encoding;
   std::ostringstream j;
@@ -180,7 +185,7 @@ std::string config_json(const Config &cfg) {
     << "  \"n_head\": " << cfg.model.n_heads << ",\n"
     << "  \"n_inner\": " << cfg.model.d_ff << ",\n"
     << "  \"layer_norm_epsilon\": " << format_utils::float_text(kLayerNormEpsilon) << ",\n"
-    << "  \"activation_function\": \"relu\",\n"
+    << "  \"activation_function\": \"" << hf_activation_function(cfg) << "\",\n"
     << "  \"position_encoding\": \"" << pos << "\",\n";
   if (pos == "rope") {
     j << "  \"rope_theta\": " << format_utils::float_text(RopePositionEncoding::kBase) << ",\n"
@@ -240,7 +245,9 @@ std::string card_architecture(const Config &cfg) {
     << " tokenizer) |\n"
     << "| context | " << cfg.model.max_seq_len << " tokens |\n"
     << "| positions | " << cfg.model_algo.position_encoding << " |\n"
-    << "| MLP activation | ReLU |\n\n"
+    << "| MLP activation | "
+    << (cfg.model.activation == "gelu_tanh" ? "GELU, tanh form (gelu_new)" : "ReLU")
+    << " |\n\n"
     << "Pre-LayerNorm blocks (LN, attention, residual; LN, MLP, residual), a final "
        "LayerNorm (epsilon "
     << format_utils::float_text(kLayerNormEpsilon) << ") and an untied LM head without bias.\n\n";

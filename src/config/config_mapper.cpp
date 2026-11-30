@@ -242,6 +242,10 @@ bool map_model_fields(const std::string &key, const std::string &value, Config &
     cfg.model.max_seq_len = parse_u32_or_throw(value, key);
     return true;
   }
+  if (key == "model.activation") {
+    cfg.model.activation = value;
+    return true;
+  }
   return false;
 }
 

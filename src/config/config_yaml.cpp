@@ -140,7 +140,11 @@ std::string config_to_yaml(const Config &cfg) {
     << "  n_layers: " << cfg.model.n_layers << "\n"
     << "  n_heads: " << cfg.model.n_heads << "\n"
     << "  d_model: " << cfg.model.d_model << "\n"
-    << "  d_ff: " << cfg.model.d_ff << "\n\n";
+    << "  d_ff: " << cfg.model.d_ff << "\n";
+  if (cfg.model.activation != "relu") {
+    y << "  activation: " << quoted(cfg.model.activation) << "\n";
+  }
+  y << "\n";
 
   y << "model_algo:\n";
   if (!cfg.model_algo.preset.empty()) {

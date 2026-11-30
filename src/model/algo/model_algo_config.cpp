@@ -48,6 +48,14 @@ const NameTable<OutputHeadKind> &output_head_table() {
   return table;
 }
 
+const NameTable<ActivationKind> &activation_table() {
+  static const NameTable<ActivationKind> table{
+      {"relu", ActivationKind::Relu},
+      {"gelu_tanh", ActivationKind::GeluTanh},
+  };
+  return table;
+}
+
 const NameTable<PositionEncodingKind> &position_encoding_table() {
   static const NameTable<PositionEncodingKind> table{
       {"learned", PositionEncodingKind::Learned},
@@ -101,11 +109,38 @@ AttentionImplKind ModelAlgoConfig::attention_of(AttentionCoreKind core) {
   throw std::runtime_error("ModelAlgoConfig: unknown attention core");
 }
 
+namespace {
+
+// The ReLU-only FFNs (fused_bias_relu, inplace_fused_bias_relu) reject
+// other activations.
+void check_ffn_activation(const ModelAlgoConfig &algo) {
+  if (algo.activation == ActivationKind::Relu ||
+      algo.ffn_impl == FFNImplKind::Reference ||
+      algo.ffn_impl == FFNImplKind::FusedLinear) {
+    return;
+  }
+  throw std::runtime_error(
+      "ModelAlgoConfig: model_algo.ffn " + ModelAlgoConfig::ffn_name(algo.ffn_impl) +
+      " supports only model.activation relu, not " +
+      ModelAlgoConfig::activation_name(algo.activation) +
+      "; use model_algo.ffn fused_linear or reference");
+}
+
+} // namespace
+
 ModelAlgoConfig ModelAlgoConfig::from_config(const Config &cfg) {
+  ModelAlgoConfig out = parse_kinds(cfg);
+  check_ffn_activation(out);
+  return out;
+}
+
+ModelAlgoConfig ModelAlgoConfig::parse_kinds(const Config &cfg) {
   ModelAlgoConfig out;
   out.position_encoding = parse(position_encoding_table(),
                                 cfg.model_algo.position_encoding,
                                 "model_algo.position_encoding");
+  out.activation = parse(activation_table(), cfg.model.activation,
+                         "model.activation");
   out.debug_guards = cfg.model_algo.debug_guards;
   if (cfg.model_algo.preset.empty()) {
     out.attention_impl = parse(attention_table(), cfg.model_algo.attention,
@@ -170,6 +205,15 @@ const std::string &ModelAlgoConfig::attention_name(AttentionImplKind kind) {
 
 const std::string &ModelAlgoConfig::ffn_name(FFNImplKind kind) {
   return name_of(ffn_table(), kind);
+}
+
+const std::vector<std::string> &ModelAlgoConfig::activation_names() {
+  static const std::vector<std::string> names = names_of(activation_table());
+  return names;
+}
+
+const std::string &ModelAlgoConfig::activation_name(ActivationKind kind) {
+  return name_of(activation_table(), kind);
 }
 
 const std::vector<std::string> &ModelAlgoConfig::projection_names() {
