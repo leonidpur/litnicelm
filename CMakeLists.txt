@@ -372,6 +372,52 @@ foreach(plugin litnice_backend_cpu litnice_backend_cublas_plugin)
   endif()
 endforeach()
 
+# The GELU (tanh) FFN: FusedLinearGeluFFN against the reference FFN with
+# GELU (fused and forced-fallback ops, FP32 and BF16 activations, training
+# and inference), and the temp arena's FFN slices per FFN variant.
+add_executable(litnice_gelu_ffn_test tests/gelu_ffn_test.cpp)
+target_include_directories(litnice_gelu_ffn_test PRIVATE
+    include
+    src/config
+    src/utils
+    src/model
+    src/model/algo
+    src/model/memory
+    src/observers
+    src/profiling
+    src/tracking)
+target_link_libraries(litnice_gelu_ffn_test PRIVATE litnice_core)
+foreach(plugin litnice_backend_cpu litnice_backend_openblas_plugin
+        litnice_backend_cublas_plugin)
+  if(TARGET ${plugin})
+    add_test(NAME gelu_ffn_${plugin}
+             COMMAND litnice_gelu_ffn_test
+                     ${CMAKE_CURRENT_SOURCE_DIR}/conf/char_book_abcdef_cpu.yaml
+                     $<TARGET_FILE:${plugin}>)
+  endif()
+endforeach()
+
+# One GPT-2-shaped GELU FFN (768 x 3072) against PyTorch's
+# gelu(approximate="tanh") in float64, on every plugin; skipped (exit 77)
+# when LITNICELM_TORCH_PYTHON cannot import numpy and torch.
+find_program(LITNICELM_TORCH_PYTHON NAMES python3
+             DOC "Python with numpy and torch for the gelu_ffn_torch test")
+set(GELU_FFN_TORCH_PLUGINS "")
+foreach(plugin litnice_backend_cpu litnice_backend_openblas_plugin
+        litnice_backend_cublas_plugin)
+  if(TARGET ${plugin})
+    list(APPEND GELU_FFN_TORCH_PLUGINS $<TARGET_FILE:${plugin}>)
+  endif()
+endforeach()
+add_test(NAME gelu_ffn_torch
+         COMMAND ${LITNICELM_TORCH_PYTHON} -I
+                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/gelu_ffn_torch_check.py
+                 $<TARGET_FILE:litnice_gelu_ffn_test>
+                 ${CMAKE_CURRENT_SOURCE_DIR}/conf/char_book_abcdef_cpu.yaml
+                 ${CMAKE_CURRENT_BINARY_DIR}/gelu_ffn_torch_tmp
+                 ${GELU_FFN_TORCH_PLUGINS})
+set_tests_properties(gelu_ffn_torch PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # Host staging: BF16 tensors reach host readers as exact F32 values.
 add_executable(litnice_host_stage_test tests/host_stage_test.cpp)
 target_include_directories(litnice_host_stage_test PRIVATE
@@ -406,6 +452,28 @@ add_test(NAME train_infer_e2e
                  ${CMAKE_CURRENT_BINARY_DIR}/train_infer_e2e_tmp)
 set_tests_properties(train_infer_e2e PROPERTIES LABELS e2e SKIP_RETURN_CODE 77
                                                 TIMEOUT 300)
+
+# model.activation in the checkpoint (format v8 for gelu_tanh, refused
+# under relu), and ReLU bitwise against the pre-GELU baseline on the public
+# configs (CPU training; CUDA forward), where the golden file's platform
+# matches this build's; the public corpus is read from
+# LITNICELM_REGRESSION_CORPUS_ROOT (default: LITNICELM_WORK_ROOT at
+# configure time). About 30 s.
+set(LITNICELM_REGRESSION_CORPUS_ROOT "$ENV{LITNICELM_WORK_ROOT}" CACHE PATH
+    "Work root holding synthetic/syntetic1.txt for the relu_regression test")
+set(RELU_REGRESSION_FINGERPRINT
+    "${CMAKE_SYSTEM_PROCESSOR} ${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION} ${CMAKE_BUILD_TYPE} [${CMAKE_CXX_FLAGS}]")
+add_test(NAME relu_regression
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/relu_regression.sh
+                 $<TARGET_FILE:litnicelm>
+                 $<TARGET_FILE:litnice_backend_cpu>
+                 "${TRAIN_INFER_E2E_CUDA}"
+                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/relu_regression.txt
+                 ${CMAKE_CURRENT_BINARY_DIR}/relu_regression_tmp
+                 "${RELU_REGRESSION_FINGERPRINT}"
+                 "${LITNICELM_REGRESSION_CORPUS_ROOT}")
+set_tests_properties(relu_regression PROPERTIES LABELS e2e SKIP_RETURN_CODE 77
+                                               TIMEOUT 300)
 
 # Export to a Hugging Face model directory: tiny CPU models (learned and
 # rope positions) exported and checked against their checkpoints.

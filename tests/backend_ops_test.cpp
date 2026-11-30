@@ -17,6 +17,11 @@
 // finite values and Inf; NaN only needs to be NaN), F32 outputs must equal
 // the _f32 result.
 //
+// GELU (tanh form) is also checked on its own, on the plugin (and with
+// --bf16act on its _bf16act kernels): values against the formula in double
+// precision, and gelu_backward against a central finite difference of
+// add_bias_gelu_rowwise's own output.
+//
 // Usage: litnice_backend_ops_test <path to backend plugin .so> [--bf16act]
 
 #include "backend/backend_plugin_api.hpp"
@@ -251,6 +256,9 @@ using Scalars = std::vector<double>;
 
 constexpr double kExact = 1e-6;   // elementwise: same arithmetic per element
 constexpr double kReduce = 1e-5;  // reductions, GEMMs, atomics: order differs
+// Elementwise through tanh: the plugin's tanhf and the host's differ by a few
+// ulp, which GELU's derivative carries to a few 1e-7.
+constexpr double kTanh = 1e-5;
 
 // Host oracle for copy: walks both views' multi-indices in row-major order
 // with their own strides, independent of view_geometry and of any backend.
@@ -453,6 +461,43 @@ std::vector<OpCase> op_cases() {
   cases.push_back({"relu_backward_inplace", {random_f32(bsd, 29), random_f32(bsd, 30)},
                    [](DeviceBackend &b, Views &v) { b.relu_backward_inplace(v[0], v[1]); return Scalars{}; },
                    {1}, 0.0, 0.0});
+  // Inputs over [-6, 6]: both tails and the curved middle of GELU.
+  cases.push_back({"add_bias_gelu_rowwise",
+                   {random_f32(bsd, 140, -6.0f, 6.0f), random_f32(bias, 141),
+                    random_f32(bsd, 142), random_f32(bsd, 143)},
+                   [](DeviceBackend &b, Views &v) { b.add_bias_gelu_rowwise(v[0], v[1], v[2], v[3]); return Scalars{}; },
+                   {2, 3}, kTanh, kTanh});
+  cases.push_back({"add_bias_gelu_rowwise without pre",
+                   {random_f32(bsd, 144, -6.0f, 6.0f), random_f32(bias, 145), random_f32(bsd, 146)},
+                   [](DeviceBackend &b, Views &v) {
+                     TensorView no_pre;
+                     b.add_bias_gelu_rowwise(v[0], v[1], no_pre, v[2]);
+                     return Scalars{};
+                   },
+                   {2}, kTanh, kTanh});
+  // x is also pre (the linear fallback: the GEMM wrote x w into aux).
+  cases.push_back({"add_bias_gelu_rowwise, pre in x's place",
+                   {random_f32(bsd, 147, -6.0f, 6.0f), random_f32(bias, 148), random_f32(bsd, 149)},
+                   [](DeviceBackend &b, Views &v) { b.add_bias_gelu_rowwise(v[0], v[1], v[0], v[2]); return Scalars{}; },
+                   {0, 2}, kTanh, kTanh});
+  cases.push_back({"add_bias_gelu_rowwise on column slices (strided rows)",
+                   {random_f32(Shape{3, 17, 75}, 150, -6.0f, 6.0f), random_f32(Shape{1, 37}, 151),
+                    random_f32(Shape{3, 17, 75}, 152)},
+                   [](DeviceBackend &b, Views &v) {
+                     TensorView pre = v[2].subcols(1, 37);
+                     TensorView out = v[2].subcols(38, 37);
+                     b.add_bias_gelu_rowwise(v[0].subcols(3, 37), v[1], pre, out);
+                     return Scalars{};
+                   },
+                   {2}, kTanh, kTanh});
+  cases.push_back({"gelu_backward",
+                   {random_f32(bsd, 153, -6.0f, 6.0f), random_f32(bsd, 154), random_f32(bsd, 155)},
+                   [](DeviceBackend &b, Views &v) { b.gelu_backward(v[0], v[1], v[2]); return Scalars{}; },
+                   {2}, kTanh, kTanh});
+  cases.push_back({"gelu_backward in place",
+                   {random_f32(bsd, 156, -6.0f, 6.0f), random_f32(bsd, 157)},
+                   [](DeviceBackend &b, Views &v) { b.gelu_backward(v[0], v[1], v[1]); return Scalars{}; },
+                   {1}, kTanh, kTanh});
   cases.push_back({"sum_squares_f32", {random_f32(bsd, 31)},
                    [](DeviceBackend &b, Views &v) { return Scalars{b.sum_squares_f32(v[0])}; },
                    {}, kReduce, kReduce});
@@ -743,6 +788,13 @@ const std::vector<VariantCase> &bf16act_cases() {
       {"relu", "AA", C::Exact},
       {"relu_backward", "AAA", C::Exact},
       {"relu_backward_inplace", "AA", C::Exact},
+      // FP32 math from the same (BF16-representable) inputs; one rounding.
+      {"add_bias_gelu_rowwise", "APAA", C::Exact},
+      {"add_bias_gelu_rowwise without pre", "APA", C::Exact},
+      {"add_bias_gelu_rowwise, pre in x's place", "APA", C::Exact},
+      {"add_bias_gelu_rowwise on column slices (strided rows)", "APA", C::Exact},
+      {"gelu_backward", "AAA", C::Exact},
+      {"gelu_backward in place", "AA", C::Exact},
       {"apply_causal_mask_inplace", "A", C::Exact},
       {"rotary_embedding_inplace", "A", C::Exact},
       {"rotary_embedding_inplace (inverse)", "A", C::Exact},
@@ -935,6 +987,95 @@ void compare_observed(DeviceBackend &direct, DeviceBackend &observed,
   }
 }
 
+// --- GELU against its formula and a finite difference
+
+double gelu_tanh_f64(double v) {
+  const double k = std::sqrt(2.0 / 3.14159265358979323846);
+  return 0.5 * v * (1.0 + std::tanh(k * (v + 0.044715 * v * v * v)));
+}
+
+double gelu_tanh_grad_f64(double v) {
+  const double k = std::sqrt(2.0 / 3.14159265358979323846);
+  const double t = std::tanh(k * (v + 0.044715 * v * v * v));
+  return 0.5 * (1.0 + t) +
+         0.5 * v * (1.0 - t * t) * k * (1.0 + 3.0 * 0.044715 * v * v);
+}
+
+void report_gelu(bool ok, const std::string &what, double worst) {
+  std::cout << (ok ? "[PASS] " : "[FAIL] ") << what << " (max abs error "
+            << sci(worst) << ")\n";
+  if (!ok) ++g_failures;
+}
+
+// On v = -6, -5.875, ..., 6 (exact in BF16) with a zero bias: GELU and
+// gelu_backward (dout = 1) within one output rounding of the formula
+// (FP32: 2e-6 relative + 1e-6; BF16: 2^-8 relative + 1e-6), and
+// gelu_backward against (gelu(v + h) - gelu(v - h)) / 2h of the backend's own
+// add_bias_gelu_rowwise, h = 1/8. The difference's own error is O(h^2):
+// within 1e-2 in FP32; in BF16 each GELU value is rounded (2^-9 relative),
+// which the 2h division amplifies, so within 6e-2.
+void gelu_formula_and_gradient(DeviceBackend &backend, bool bf16) {
+  const DType act = bf16 ? DType::BF16 : DType::F32;
+  const char *variant = bf16 ? " _bf16act" : " _f32";
+  const float h = 0.125f;
+  std::vector<float> v;
+  for (int i = -48; i <= 48; ++i) v.push_back(static_cast<float>(i) * h);
+  const int64_t n = static_cast<int64_t>(v.size());
+  auto host = [&](std::vector<float> values, DType dtype) {
+    return HostTensor{dtype, Shape{1, n}, std::move(values)};
+  };
+  std::vector<float> v_minus(v), v_plus(v);
+  for (int64_t i = 0; i < n; ++i) {
+    v_minus[i] -= h;
+    v_plus[i] += h;
+  }
+  const HostTensor zero_bias = host(std::vector<float>(n, 0.0f), DType::F32);
+  const HostTensor ones = host(std::vector<float>(n, 1.0f), act);
+  auto gelu = [&](const std::vector<float> &x) {
+    DeviceTensor in(backend, host(x, act));
+    DeviceTensor bias(backend, zero_bias);
+    DeviceTensor out(backend, ones);
+    TensorView out_view = out.view();
+    TensorView no_pre;
+    backend.add_bias_gelu_rowwise(in.view(), bias.view(), no_pre, out_view);
+    return out.download();
+  };
+  try {
+    const std::vector<float> y = gelu(v);
+    const std::vector<float> y_minus = gelu(v_minus);
+    const std::vector<float> y_plus = gelu(v_plus);
+    DeviceTensor pre(backend, host(v, act));
+    DeviceTensor dout(backend, ones);
+    DeviceTensor dx(backend, host(std::vector<float>(n, 7.0f), act));
+    TensorView dx_view = dx.view();
+    backend.gelu_backward(pre.view(), dout.view(), dx_view);
+    const std::vector<float> g = dx.download();
+
+    const double rel = bf16 ? std::ldexp(1.0, -8) : 2e-6;
+    const double fd_tol = bf16 ? 6e-2 : 1e-2;
+    bool value_ok = true, grad_ok = true, fd_ok = true;
+    double value_worst = 0.0, grad_worst = 0.0, fd_worst = 0.0;
+    for (int64_t i = 0; i < n; ++i) {
+      const double want = gelu_tanh_f64(v[i]);
+      const double want_grad = gelu_tanh_grad_f64(v[i]);
+      const double fd = (static_cast<double>(y_plus[i]) - y_minus[i]) / (2.0 * h);
+      value_worst = std::max(value_worst, std::fabs(y[i] - want));
+      grad_worst = std::max(grad_worst, std::fabs(g[i] - want_grad));
+      fd_worst = std::max(fd_worst, std::fabs(g[i] - fd));
+      value_ok = value_ok && std::fabs(y[i] - want) <= 1e-6 + rel * std::fabs(want);
+      grad_ok = grad_ok &&
+                std::fabs(g[i] - want_grad) <= 1e-6 + rel * std::fabs(want_grad);
+      fd_ok = fd_ok && std::fabs(g[i] - fd) <= fd_tol;
+    }
+    report_gelu(value_ok, std::string("GELU values vs formula") + variant, value_worst);
+    report_gelu(grad_ok, std::string("gelu_backward vs formula") + variant, grad_worst);
+    report_gelu(fd_ok, std::string("gelu_backward vs finite difference") + variant, fd_worst);
+  } catch (const std::exception &e) {
+    std::cout << "[FAIL] GELU formula/gradient" << variant << ": " << e.what() << "\n";
+    ++g_failures;
+  }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -963,6 +1104,10 @@ int main(int argc, char **argv) {
     }
   } else {
     std::cout << "[SKIP] exec-context ops (not supported by this backend)\n";
+  }
+  gelu_formula_and_gradient(*plugin, false);
+  if (bf16act) {
+    gelu_formula_and_gradient(*plugin, true);
   }
   if (bf16act) {
     // The variants compared below are what the plugin reports.
