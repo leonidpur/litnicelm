@@ -5,7 +5,7 @@
 #pragma once
 
 #include <config.hpp>
-#include "i_ffn.hpp"
+#include "ffn_base.hpp"
 #include "linear_params.hpp"
 #include "model_algo_config.hpp"
 #include "ops.hpp"
@@ -24,13 +24,11 @@ class TrainingDiagnosticsController;
 // and a per layer. Inference keeps neither: a = gelu(x W1 + b1) goes into
 // ffn.h. There is no separate gradient before the activation's, so of the
 // diagnostics only bk_ffn_dh runs (on dh), not bk_ffn_da.
-class FusedLinearGeluFFN final : public IFFN {
+class FusedLinearGeluFFN final : public FfnBase {
 public:
   FusedLinearGeluFFN(int layer_index, const Config &cfg,
                      TensorStore &tensor_store, const FfnParams &params,
                      const Ops &ops, ModelRole role);
-  void set_observer(ITrainingObserver *observer) override;
-  void set_diagnostics(TrainingDiagnosticsController *diagnostics) override;
 
   void forward(const TensorView &x, TensorView &out) override;
   void backward(const TensorView &dout, TensorView &dx) override;
@@ -42,9 +40,7 @@ private:
   FfnParams params_;
   const Ops &ops_;
   ModelRole role_;
-  TrainingDiagnosticsController *diagnostics_ = nullptr;
   TensorView cache_x_;
   TensorView cache_h_;
   TensorView cache_a_;
-  ITrainingObserver *observer_ = &default_training_observer();
 };

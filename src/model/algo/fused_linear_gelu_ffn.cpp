@@ -24,15 +24,6 @@ FusedLinearGeluFFN::FusedLinearGeluFFN(int layer_index, const Config &cfg,
       static_cast<int64_t>(cfg_.model.d_ff), "FusedLinearGeluFFN");
 }
 
-void FusedLinearGeluFFN::set_observer(ITrainingObserver *observer) {
-  observer_ = observer;
-}
-
-void FusedLinearGeluFFN::set_diagnostics(
-    TrainingDiagnosticsController *diagnostics) {
-  diagnostics_ = diagnostics;
-}
-
 void FusedLinearGeluFFN::forward(const TensorView &x, TensorView &out) {
   observer_->on_ffn_start(idx_);
   const TensorContracts::BatchSeqDims dims = TensorContracts::check_bsd_io(

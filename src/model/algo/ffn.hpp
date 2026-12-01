@@ -6,7 +6,7 @@
 
 #include <config.hpp>
 #include "gradient_store.hpp"
-#include "i_ffn.hpp"
+#include "ffn_base.hpp"
 #include "ops.hpp"
 #include "tensor_store.hpp"
 #include "training_observer.hpp"
@@ -27,13 +27,11 @@ class TrainingDiagnosticsController;
 //   layer{idx}.ffn_b1 : [1, F]
 //   layer{idx}.ffn_w2 : [F, D]
 //   layer{idx}.ffn_b2 : [1, D]
-class FFN : public IFFN {
+class FFN : public FfnBase {
 public:
   FFN(int layer_index, const Config &cfg, TensorStore &tensor_store,
       GradientStore *gradient_store, const Ops &ops,
       Epilogue activation = Epilogue::Relu);
-  void set_observer(ITrainingObserver *observer) override;
-  void set_diagnostics(TrainingDiagnosticsController *diagnostics) override;
 
   // x:   [B, S, D]
   // out: [B, S, D]
@@ -49,9 +47,7 @@ protected:
   GradientStore *gradientStore_ = nullptr;
   const Ops &ops_;
   Epilogue activation_;
-  TrainingDiagnosticsController *diagnostics_ = nullptr;
   TensorView cache_x_;
   TensorView cache_h_;
   TensorView cache_a_;
-  ITrainingObserver *observer_ = &default_training_observer();
 };

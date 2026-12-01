@@ -25,14 +25,6 @@ FFN::FFN(int layer_index, const Config &cfg, TensorStore &tensor_store,
   check_contract();
 }
 
-void FFN::set_observer(ITrainingObserver *observer) {
-  observer_ = observer;
-}
-
-void FFN::set_diagnostics(TrainingDiagnosticsController *diagnostics) {
-  diagnostics_ = diagnostics;
-}
-
 void FFN::check_contract() const {
   const int64_t model_dim = static_cast<int64_t>(cfg_.model.d_model);
   const int64_t ffn_dim = static_cast<int64_t>(cfg_.model.d_ff);

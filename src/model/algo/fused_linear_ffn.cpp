@@ -22,14 +22,6 @@ FusedLinearFFN::FusedLinearFFN(int layer_index, const Config &cfg,
       static_cast<int64_t>(cfg_.model.d_ff), "FusedLinearFFN");
 }
 
-void FusedLinearFFN::set_observer(ITrainingObserver *observer) {
-  observer_ = observer;
-}
-
-void FusedLinearFFN::set_diagnostics(TrainingDiagnosticsController *diagnostics) {
-  diagnostics_ = diagnostics;
-}
-
 void FusedLinearFFN::forward(const TensorView &x, TensorView &out) {
   observer_->on_ffn_start(idx_);
   const TensorContracts::BatchSeqDims dims = TensorContracts::check_bsd_io(

@@ -5,7 +5,7 @@
 #pragma once
 
 #include <config.hpp>
-#include "i_ffn.hpp"
+#include "ffn_base.hpp"
 #include "linear_params.hpp"
 #include "ops.hpp"
 #include "tensor_store.hpp"
@@ -18,12 +18,10 @@ class TrainingDiagnosticsController;
 // gradients from one GEMM (Ops::linear_backward_params_accumulate). Keeps the
 // post-ReLU h for backward and computes the ReLU gradient in place, like
 // InplaceFusedBiasReluFFN; uses the same temp slices (ffn.h, ffn.da).
-class FusedLinearFFN final : public IFFN {
+class FusedLinearFFN final : public FfnBase {
 public:
   FusedLinearFFN(int layer_index, const Config &cfg, TensorStore &tensor_store,
                  const FfnParams &params, const Ops &ops);
-  void set_observer(ITrainingObserver *observer) override;
-  void set_diagnostics(TrainingDiagnosticsController *diagnostics) override;
 
   void forward(const TensorView &x, TensorView &out) override;
   void backward(const TensorView &dout, TensorView &dx) override;
@@ -34,8 +32,6 @@ private:
   TensorStore &tensorStore_;
   FfnParams params_;
   const Ops &ops_;
-  TrainingDiagnosticsController *diagnostics_ = nullptr;
   TensorView cache_x_;
   TensorView cache_h_;
-  ITrainingObserver *observer_ = &default_training_observer();
 };
