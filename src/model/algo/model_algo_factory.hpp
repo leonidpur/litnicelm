@@ -6,7 +6,7 @@
 
 #include "attention_dims.hpp"
 #include "i_attention_core.hpp"
-#include "i_ffn.hpp"
+#include "ffn/i_ffn.hpp"
 #include "i_output_head.hpp"
 #include "i_output_projection.hpp"
 #include "i_qkv_projection.hpp"
