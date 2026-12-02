@@ -35,8 +35,7 @@
 #include "backend/backend_plugin_api.hpp"
 #include "backend/device_backend.hpp"
 #include "checkpoint.hpp"
-#include "ffn/ffn.hpp"
-#include "ffn/fused_linear_gelu_ffn.hpp"
+#include "ffn/feed_forward.hpp"
 #include "fused_ops_mask_backend.hpp"
 #include "memory/compute_weight_sync.hpp"
 #include "memory/gradient_store.hpp"
@@ -316,8 +315,8 @@ void compare_ffns(const Config &cfg, DeviceBackend &backend,
   const ModelAlgoConfig reference = algo_config(FFNImplKind::Reference, ActivationKind::GeluTanh);
   for (const ModelRole role : {ModelRole::Training, ModelRole::Inference}) {
     Rig rig(cfg, backend, fused, role);
-    expect(dynamic_cast<FusedLinearGeluFFN *>(&rig.ffn()) != nullptr,
-           label + ": fused_linear + gelu_tanh builds FusedLinearGeluFFN (" +
+    expect(dynamic_cast<FeedForward *>(&rig.ffn()) != nullptr,
+           label + ": fused_linear + gelu_tanh builds FeedForward (" +
                (role == ModelRole::Training ? "training" : "inference") + ")");
   }
   const Inputs in = make_inputs(
@@ -542,11 +541,8 @@ void check_config(const Config &base, DeviceBackend &backend) {
     Config run = cfg;
     run.precision = max_fused ? Precision::Bf16Mixed : Precision::Fp32;
     Rig rig(run, backend, algo, ModelRole::Training);
-    const bool fused_class = dynamic_cast<FusedLinearGeluFFN *>(&rig.ffn()) != nullptr;
-    const bool reference_class = dynamic_cast<FFN *>(&rig.ffn()) != nullptr;
-    expect(preset == "unfused" ? reference_class : fused_class,
-           "config: preset " + preset + " + gelu_tanh builds " +
-               (preset == "unfused" ? "the reference FFN" : "FusedLinearGeluFFN"));
+    expect(dynamic_cast<FeedForward *>(&rig.ffn()) != nullptr,
+           "config: preset " + preset + " + gelu_tanh builds FeedForward");
   }
 }
 
@@ -606,9 +602,10 @@ int main(int argc, char **argv) {
   check_arena(cfg, *backend, FFNImplKind::FusedLinear, ActivationKind::Relu,
               "fused_linear + relu", {"ffn.h", "ffn.aT", "ffn.da", "ffn.xT"}, {"ffn.h"});
   check_arena(cfg, *backend, FFNImplKind::Reference, ActivationKind::GeluTanh,
-              "reference + gelu_tanh",
-              {"ffn.h", "ffn.a", "ffn.aT", "ffn.da", "ffn.dh", "ffn.xT"},
-              {"ffn.h", "ffn.a"});
+              "reference + gelu_tanh", {"ffn.h", "ffn.a", "ffn.aT", "ffn.da", "ffn.xT"},
+              {"ffn.h"});
+  check_arena(cfg, *backend, FFNImplKind::Reference, ActivationKind::Relu,
+              "reference + relu", {"ffn.h", "ffn.aT", "ffn.da", "ffn.xT"}, {"ffn.h"});
 
   std::cout << (g_failures == 0 ? "All GELU FFN tests passed.\n"
                                 : "GELU FFN tests FAILED.\n");

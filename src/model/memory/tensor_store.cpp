@@ -431,8 +431,7 @@ TrainingTempTensorSubStore::TrainingTempTensorSubStore(
     views.ffn_h =
         make_temp_view(cursor.next(lname(static_cast<int>(layer), "ffn.h")),
                        Shape{training_batch_size, training_seq_len, ffn_dim});
-    if (algo_.ffn_needs_activation_buffers() ||
-        algo_.ffn_needs_preactivation_buffer()) {
+    if (algo_.ffn_needs_activation_buffer(ModelRole::Training)) {
       views.ffn_a =
           make_temp_view(cursor.next(lname(static_cast<int>(layer), "ffn.a")),
                          Shape{training_batch_size, training_seq_len, ffn_dim});
@@ -461,11 +460,6 @@ TrainingTempTensorSubStore::TrainingTempTensorSubStore(
     views.ffn_da =
         make_temp_view(cursor.next(lname(static_cast<int>(layer), "ffn.da")),
                        Shape{training_batch_size, training_seq_len, ffn_dim});
-    if (algo_.ffn_needs_activation_buffers()) {
-      views.ffn_dh =
-          make_temp_view(cursor.next(lname(static_cast<int>(layer), "ffn.dh")),
-                         Shape{training_batch_size, training_seq_len, ffn_dim});
-    }
     views.ffn_xT =
         make_temp_view(cursor.next(lname(static_cast<int>(layer), "ffn.xT")),
                        Shape{model_dim, temp_token_count});
@@ -535,7 +529,7 @@ InferenceTempTensorSubStore::InferenceTempTensorSubStore(
     views.ffn_h = make_temp_view(
         cursor.next(infer_lname(static_cast<int>(layer), "ffn.h")),
         Shape{1, max_seq_len, ffn_dim});
-    if (algo_.ffn_needs_activation_buffers()) {
+    if (algo_.ffn_needs_activation_buffer(ModelRole::Inference)) {
       views.ffn_a = make_temp_view(
           cursor.next(infer_lname(static_cast<int>(layer), "ffn.a")),
           Shape{1, max_seq_len, ffn_dim});

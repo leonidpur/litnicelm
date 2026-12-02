@@ -51,12 +51,10 @@ public:
   // core's, or multistream's; each followed by a guard slice under
   // model_algo.debug_guards.
   std::vector<SliceRequest> attention_slice_requests(const AttentionDims &dims) const;
-  // Non in-place FFNs keep the activation and its gradient in own buffers.
-  bool ffn_needs_activation_buffers() const;
-  // FFNs that keep the pre-activation in ffn.h for backward (GELU' needs
-  // it) and so the activation in its own training buffer, ffn.a; not
-  // ffn.dh, and at inference neither.
-  bool ffn_needs_preactivation_buffer() const;
+  // Whether the FFN has its own activation buffer, ffn.a: only GELU in
+  // training, which keeps the pre-activation in ffn.h for backward (GELU'
+  // needs it). ReLU, and inference, keep the activation in ffn.h.
+  bool ffn_needs_activation_buffer(ModelRole role) const;
 
 private:
   std::vector<SliceRequest>

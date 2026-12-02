@@ -499,8 +499,7 @@ void ReportRenderer::report_tensor_store_topology(
         tensor_store.temp_ffn_h(li, static_cast<int64_t>(cfg.training.batch_size),
                                   static_cast<int64_t>(cfg.training.train_seq_len)),
         infer_temp_purpose("ffn.h")));
-    if (tensor_store.algo_factory().ffn_needs_activation_buffers() ||
-        tensor_store.algo_factory().ffn_needs_preactivation_buffer()) {
+    if (tensor_store.algo_factory().ffn_needs_activation_buffer(ModelRole::Training)) {
       lines.push_back(tensor_metadata_row(
           p + "ffn.a",
           tensor_store.temp_ffn_a(
@@ -514,14 +513,6 @@ void ReportRenderer::report_tensor_store_topology(
         tensor_store.temp_ffn_da(li, static_cast<int64_t>(cfg.training.batch_size),
                                    static_cast<int64_t>(cfg.training.train_seq_len)),
         infer_temp_purpose("ffn.da")));
-    if (tensor_store.algo_factory().ffn_needs_activation_buffers()) {
-      lines.push_back(tensor_metadata_row(
-          p + "ffn.dh",
-          tensor_store.temp_ffn_dh(
-              li, static_cast<int64_t>(cfg.training.batch_size),
-              static_cast<int64_t>(cfg.training.train_seq_len)),
-          infer_temp_purpose("ffn.dh")));
-    }
     lines.push_back(tensor_metadata_row(p + "ffn.xT", tensor_store.temp_ffn_xT(li, T), infer_temp_purpose("ffn.xT")));
   }
   lines.push_back("+--------------------+---------+-----------------------+--------+----------------+---------+------------------------------+");

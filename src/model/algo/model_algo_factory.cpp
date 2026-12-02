@@ -7,6 +7,7 @@
 #include "composed_self_attention.hpp"
 #include "backend/backend_plugin_api.hpp"
 #include "cudnn_flash_attention_core.hpp"
+#include "ffn/feed_forward.hpp"
 #include "ffn/ffn.hpp"
 #include "fused_inplace_attention_core.hpp"
 #include "fp32_logits_output_head.hpp"
@@ -134,30 +135,11 @@ ModelAlgoFactory::make_output_projection(int layer_index,
 std::unique_ptr<IFFN> ModelAlgoFactory::create_ffn(
     int layer_index, const Config &cfg, TensorStore &tensor_store,
     GradientStore *gradient_store, const Ops &ops) const {
-  switch (cfg_.ffn_impl) {
-  case FFNImplKind::Reference:
-    return std::make_unique<FFN>(layer_index, cfg, tensor_store, gradient_store,
-                                 ops,
-                                 cfg_.activation == ActivationKind::GeluTanh
-                                     ? Epilogue::GeluTanh
-                                     : Epilogue::Relu);
-  case FFNImplKind::FusedBiasRelu:
-    return std::make_unique<FusedBiasReluFFN>(
-        layer_index, cfg, tensor_store, gradient_store, ops);
-  case FFNImplKind::InplaceFusedBiasRelu:
-    return std::make_unique<InplaceFusedBiasReluFFN>(
-        layer_index, cfg, tensor_store, gradient_store, ops);
-  case FFNImplKind::FusedLinear:
-    if (cfg_.activation == ActivationKind::GeluTanh) {
-      return std::make_unique<FusedLinearGeluFFN>(
-          layer_index, cfg, tensor_store,
-          ffn_params(layer_index, tensor_store, gradient_store), ops, role_);
-    }
-    return std::make_unique<FusedLinearFFN>(
-        layer_index, cfg, tensor_store,
-        ffn_params(layer_index, tensor_store, gradient_store), ops);
-  }
-  throw std::runtime_error("ModelAlgoFactory: unknown FFN implementation");
+  return std::make_unique<FeedForward>(
+      layer_index, cfg, tensor_store,
+      ffn_params(layer_index, tensor_store, gradient_store), ops, role_,
+      cfg_.activation == ActivationKind::GeluTanh ? Epilogue::GeluTanh
+                                                  : Epilogue::Relu);
 }
 
 std::unique_ptr<IOutputHead> ModelAlgoFactory::create_output_head(
@@ -235,12 +217,7 @@ std::vector<SliceRequest> ModelAlgoFactory::unguarded_attention_slice_requests(
   return requests;
 }
 
-bool ModelAlgoFactory::ffn_needs_activation_buffers() const {
-  return cfg_.ffn_impl != FFNImplKind::InplaceFusedBiasRelu &&
-         cfg_.ffn_impl != FFNImplKind::FusedLinear;
-}
-
-bool ModelAlgoFactory::ffn_needs_preactivation_buffer() const {
-  return cfg_.ffn_impl == FFNImplKind::FusedLinear &&
-         cfg_.activation == ActivationKind::GeluTanh;
+bool ModelAlgoFactory::ffn_needs_activation_buffer(ModelRole role) const {
+  return cfg_.activation == ActivationKind::GeluTanh &&
+         role == ModelRole::Training;
 }
