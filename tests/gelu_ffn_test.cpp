@@ -417,6 +417,7 @@ void check_arena(const Config &cfg, DeviceBackend &backend,
                                training.grad_layout(), training.temp_layout()});
   renderer.report_tensor_store_topology(verbose, store);
   std::set<std::string> reported;
+  // ffn.dh, ffn.aT and ffn.xT: no longer allocated, so never reported.
   for (const std::string name : {"ffn.h", "ffn.a", "ffn.aT", "ffn.da", "ffn.dh", "ffn.xT"}) {
     if (report.str().find("| layer0." + name + " ") != std::string::npos) {
       reported.insert(name);
@@ -630,9 +631,9 @@ int main(int argc, char **argv) {
   cfg.precision = Precision::Fp32;
   check_config(cfg, *backend);
   check_arena(cfg, *backend, ActivationKind::GeluTanh, "gelu_tanh",
-              {"ffn.h", "ffn.a", "ffn.aT", "ffn.da", "ffn.xT"}, {"ffn.h"});
+              {"ffn.h", "ffn.a", "ffn.da"}, {"ffn.h"});
   check_arena(cfg, *backend, ActivationKind::Relu, "relu",
-              {"ffn.h", "ffn.aT", "ffn.da", "ffn.xT"}, {"ffn.h"});
+              {"ffn.h", "ffn.da"}, {"ffn.h"});
 
   std::cout << (g_failures == 0 ? "All FeedForward tests passed.\n"
                                 : "FeedForward tests FAILED.\n");

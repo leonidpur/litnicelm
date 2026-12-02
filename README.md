@@ -279,9 +279,9 @@ activation in `ffn.h`. GELU's derivative needs the pre-activation
 bf16_mixed). For example, at batch 8 x 1024 tokens with `d_ff` 3072 in
 bf16_mixed that is 48 MiB per layer, or 576 MiB for 12 layers. Inference keeps
 only `ffn.h`, for either activation. Recorded 2026-12-02 (2 layers, 64 tokens,
-`d_ff` 64, bf16_mixed): temp arena 274,496 B with relu and 290,880 B with
-`gelu_tanh`; configs that used the reference or `fused_bias_relu` FFN drop
-from 307,264 B to 274,496 B with relu (claims register C23).
+`d_ff` 64, bf16_mixed): temp arena 249,920 B with relu and 266,304 B with
+`gelu_tanh`, down from 274,496 B and 290,880 B with the former `fused_linear`
+FFN and 307,264 B with the former reference FFN (claims register C23).
 
 ## Corpora And Data Policy
 

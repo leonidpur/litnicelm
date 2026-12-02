@@ -325,12 +325,8 @@ NamedLayout NamedLayout::build_training_temp_layout(
                cursor, dtype);
 
 
-    push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.aT",
-               NamedLayout::tensor_bytes(F, T, dtype, "ffn.aT"), cursor, dtype);
     push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.da",
                NamedLayout::tensor_bytes(T, F, dtype, "ffn.da"), cursor, dtype);
-    push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.xT",
-               NamedLayout::tensor_bytes(D, T, dtype, "ffn.xT"), cursor, dtype);
   }
 
   layout.total_bytes_ = NamedLayout::align_up(cursor, cfg.memory.alignment_bytes);

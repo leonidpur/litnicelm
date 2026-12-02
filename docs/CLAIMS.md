@@ -745,9 +745,11 @@ These entries back the v2 model card on the main branch of
     forward records of the public configs are identical; CUDA training
     losses stay within the baseline's own run-to-run spread (about 0.005).
   - Training temp memory per layer: two FFN slices of `B * S * d_ff`
-    (`ffn.h`, `ffn.da`), plus `ffn.a` with GELU. The former reference and
-    fused_bias_relu FFNs also kept `ffn.a` and `ffn.dh` (and `ffn.a` at
-    inference). Inference keeps only `ffn.h`.
+    (`ffn.h`, `ffn.da`), plus `ffn.a` with GELU. Before, every FFN also had
+    the unused transposes `ffn.aT` (`d_ff * B * S`) and `ffn.xT`
+    (`d_model * B * S`), and the reference and fused_bias_relu FFNs also
+    `ffn.a` and `ffn.dh` (and `ffn.a` at inference). Inference keeps only
+    `ffn.h`.
 - **Conditions:** Source at the commit being described. Recorded 2026-12-02
   on x86_64 with GCC 14.2.0 (Release), an RTX 4070 Laptop GPU and cuBLASLt
   12.2.5.6, with PyTorch 2.15.0+cpu.
@@ -759,14 +761,15 @@ These entries back the v2 model card on the main branch of
   baseline and on the new build. Temp arena of 2 layers, 64 tokens, `d_ff`
   64, bf16_mixed, before and after: relu 274,496 B (fused_linear,
   inplace_fused_bias_relu) and 307,264 B (reference, fused_bias_relu) before,
-  274,496 B after; gelu_tanh 290,880 B (fused_linear) and 307,264 B
-  (reference) before, 290,880 B after.
+  249,920 B after; gelu_tanh 290,880 B (fused_linear) and 307,264 B
+  (reference) before, 266,304 B after.
 - **Evidence:** `tests/gelu_ffn_torch_check.py`, `tests/gelu_ffn_test.cpp`,
   `tests/relu_regression.sh`. The runs are on the external SSD under
   `ffn_single/`:
   - `base_relu/`, `base_gelu/`: harness at the baseline;
     `s2_relu/`, `s2_gelu/`: harness with FeedForward.
-  - `mem_before/`, `mem_after/`: the temp-arena measurement.
+  - `s7_relu/`, `s7_gelu/`: harness without `ffn.aT` / `ffn.xT`.
+  - `mem_before/`, `mem_final/`: the temp-arena measurement.
   - `s5_torch.txt`: the PyTorch comparison.
 - **Reproduce:**
 

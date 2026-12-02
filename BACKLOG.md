@@ -25,7 +25,8 @@ open: training and validation logits (deliberately not changed).
 - **AdamW epsilon.** The AdamW kernels use a fixed `kEps = 1e-8` and ignore
   `training.eps`.
 - **Memory.** 1.6× PyTorch at process level; the temp arena holds unused
-  transpose buffers (`attn.xT`, `ffn.aT`, ...) and all layers' work buffers.
+  transpose buffers (`attn.xT`, ...; the FFN's `ffn.aT` and `ffn.xT` were
+  removed 2026-12-02) and all layers' work buffers.
 
 ## GELU FFN follow-ups (2026-12-01)
 

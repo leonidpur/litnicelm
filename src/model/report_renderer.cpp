@@ -507,13 +507,11 @@ void ReportRenderer::report_tensor_store_topology(
               static_cast<int64_t>(cfg.training.train_seq_len)),
           infer_temp_purpose("ffn.a")));
     }
-    lines.push_back(tensor_metadata_row(p + "ffn.aT", tensor_store.temp_ffn_aT(li, T), infer_temp_purpose("ffn.aT")));
     lines.push_back(tensor_metadata_row(
         p + "ffn.da",
         tensor_store.temp_ffn_da(li, static_cast<int64_t>(cfg.training.batch_size),
                                    static_cast<int64_t>(cfg.training.train_seq_len)),
         infer_temp_purpose("ffn.da")));
-    lines.push_back(tensor_metadata_row(p + "ffn.xT", tensor_store.temp_ffn_xT(li, T), infer_temp_purpose("ffn.xT")));
   }
   lines.push_back("+--------------------+---------+-----------------------+--------+----------------+---------+------------------------------+");
 
