@@ -76,7 +76,7 @@ GuardedSelfAttention::with_guards(const std::vector<SliceRequest> &requests) {
   for (const SliceRequest &request : requests) {
     out.push_back(request);
     out.push_back({request.name + kGuardSuffix, Shape{kGuardElements},
-                   request.item, SliceRole::Workspace, SliceLifetime::Step});
+                   request.item, SliceRole::Workspace, request.lifetime});
   }
   return out;
 }

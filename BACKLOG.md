@@ -24,9 +24,22 @@ open: training and validation logits (deliberately not changed).
   accumulate them on the device.
 - **AdamW epsilon.** The AdamW kernels use a fixed `kEps = 1e-8` and ignore
   `training.eps`.
-- **Memory.** 1.6× PyTorch at process level; the temp arena holds unused
-  transpose buffers (`attn.xT`, ...; the FFN's `ffn.aT` and `ffn.xT` were
-  removed 2026-12-02) and all layers' work buffers.
+- **Memory.** Per-layer work buffers that live within one forward or
+  backward call are shared by all layers since 2026-12-02 (`SharedOpRegion`),
+  and no unused transpose buffers remain. Next: `attn.weights_cache`, the
+  softmax probabilities kept for backward (`n_heads * B * S * S` per layer;
+  16 MiB per layer in FP32 at S = 1024), is now the largest temp item for
+  every attention except `cudnn_flash`, which keeps only per-row statistics.
+  Recomputing them in backward (flash-style) or keeping them in BF16 would
+  remove most of it.
+- **BF16 run-to-run spread on tiny models.** On `char_book_abcdef_cuda`
+  (batch 2 x 4 tokens), three CUDA bf16_mixed runs of the same build differ
+  by up to 0.8 in a single step's loss, and a fourth run falls up to 1.2
+  outside their per-step range (FP32: about 1e-6). So per-step bands cannot
+  serve as a regression check there; the 2026-12-02 check used 10 runs per
+  build and compared distributions instead. Find which atomics or reductions
+  drive the divergence, and whether a larger regression config or a
+  deterministic mode would make CUDA bf16 checks per-step again.
 
 ## GELU FFN follow-ups (2026-12-01)
 
@@ -70,9 +83,6 @@ open: training and validation logits (deliberately not changed).
   `Epilogue {None, Relu, GeluTanh}` and the config's `ActivationKind {Relu,
   GeluTanh}` describe the same choice; the factory converts one into the
   other.
-- **Share one `ffn.da` across layers.** `ffn.da` (dh) lives only within one
-  layer's backward, but each layer has its own slice; one shared slice saves
-  `(n_layers - 1) * B * S * d_ff` activations.
 - **Consolidate the CUDA plugin on cuBLASLt.** The plugin's linear ops run
   through cuBLASLt where it has an algorithm and through cuBLAS GEMM plus
   kernels otherwise; one cuBLASLt path (with the kernels only for what it

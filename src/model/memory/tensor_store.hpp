@@ -168,7 +168,6 @@ public:
   TensorView temp_tr_Y(int64_t batch_size, int64_t seq_len) const;
   TensorView temp_tr_Xn(int64_t rows) const;
   TensorView temp_tr_Xn(int64_t batch_size, int64_t seq_len) const;
-  TensorView temp_bw_XnT(int64_t rows) const;
   TensorView temp_bw_d_xn(int64_t rows) const;
   TensorView temp_bw_d_xn(int64_t batch_size, int64_t seq_len) const;
   TensorView temp_bw_d_xlast(int64_t rows) const;

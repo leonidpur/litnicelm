@@ -23,6 +23,36 @@ void ArenaFactory::append(const std::string &prefix,
   }
 }
 
+void ArenaFactory::reserve_op(const std::vector<SliceRequest> &requests,
+                              const PrecisionPolicy &precision,
+                              uint64_t alignment, SharedOpRegion &region,
+                              uint64_t &cursor) {
+  for (const SliceRequest &request : requests) {
+    if (request.lifetime != SliceLifetime::Op) {
+      continue;
+    }
+    const DType dtype = precision.dtype(request.item);
+    const uint64_t bytes = NamedLayout::checked_mul(
+        request.shape.numel(), static_cast<uint64_t>(dtype_size(dtype)),
+        request.name.c_str());
+    region.reserve(request.name, bytes, dtype, alignment, cursor);
+  }
+}
+
+void ArenaFactory::append(const std::string &prefix,
+                          const std::vector<SliceRequest> &requests,
+                          const PrecisionPolicy &precision, uint64_t alignment,
+                          const SharedOpRegion &region,
+                          std::vector<LayoutSlice> &slices, uint64_t &cursor) {
+  for (const SliceRequest &request : requests) {
+    if (request.lifetime == SliceLifetime::Op) {
+      region.place(request.name, prefix + request.name, slices);
+    } else {
+      append(prefix, {request}, precision, alignment, slices, cursor);
+    }
+  }
+}
+
 NodeSlices ArenaFactory::bind(const std::string &prefix,
                               const std::vector<SliceRequest> &requests,
                               const std::vector<LayoutSlice> &layout,

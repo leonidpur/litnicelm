@@ -51,7 +51,6 @@ public:
   TensorView temp_tr_Y(int64_t batch_size, int64_t seq_len) const;
   TensorView temp_tr_Xn(int64_t rows) const;
   TensorView temp_tr_Xn(int64_t batch_size, int64_t seq_len) const;
-  TensorView temp_bw_XnT(int64_t rows) const;
   TensorView temp_bw_d_xn(int64_t rows) const;
   TensorView temp_bw_d_xn(int64_t batch_size, int64_t seq_len) const;
   TensorView temp_bw_d_xlast(int64_t rows) const;
@@ -111,7 +110,6 @@ protected:
   TensorView tr_X_;
   TensorView tr_Y_;
   TensorView tr_Xn_;
-  TensorView bw_XnT_;
   TensorView bw_d_xn_;
   TensorView bw_d_xlast_;
   std::vector<TensorStore::LayerTempViews> layer_temp_views_;
@@ -130,7 +128,6 @@ protected:
   virtual TensorView prefix_head_batch_seq_square(
       const TensorView &view, int64_t batch_size, int64_t seq_len,
       const char *label) const = 0;
-  int64_t temp_batch_tokens() const;
   std::string lname(int layer, const char *suffix) const;
   std::string infer_lname(int layer, const char *suffix) const;
 };
@@ -357,7 +354,6 @@ TrainingTempTensorSubStore::TrainingTempTensorSubStore(
       static_cast<int64_t>(cfg_.training.batch_size);
   const int64_t training_seq_len =
       static_cast<int64_t>(cfg_.training.train_seq_len);
-  const int64_t temp_token_count = temp_batch_tokens();
   const int64_t model_dim = static_cast<int64_t>(cfg_.model.d_model);
   const int64_t qkv_dim = 3 * model_dim;
   const int64_t ffn_dim = static_cast<int64_t>(cfg_.model.d_ff);
@@ -385,8 +381,6 @@ TrainingTempTensorSubStore::TrainingTempTensorSubStore(
   tr_Xn_ = make_temp_view(cursor.next("tr.Xn"),
                           Shape{training_batch_size, training_seq_len, model_dim});
 
-  bw_XnT_ = make_temp_view(cursor.next("bw.XnT"),
-                           Shape{model_dim, temp_token_count});
   bw_d_xn_ = make_temp_view(
       cursor.next("bw.d_xn"),
       Shape{training_batch_size, training_seq_len, model_dim});
@@ -623,13 +617,6 @@ TensorView InferenceTempTensorSubStore::prefix_head_batch_seq_square(
   return view.slice(1, 0, batch_size).slice(2, 0, seq_len).slice(3, 0, seq_len);
 }
 
-int64_t TensorStore::TempTensorSubStore::temp_batch_tokens() const {
-  const uint64_t training_batch_tokens =
-      static_cast<uint64_t>(cfg_.training.batch_size) *
-      static_cast<uint64_t>(cfg_.training.train_seq_len);
-  return static_cast<int64_t>(training_batch_tokens);
-}
-
 TensorView TensorStore::TempTensorSubStore::temp_ds_ids(int64_t rows) const {
   return prefix_storage(
       TensorView(ds_ids_.device(), ds_ids_.dtype(), ds_ids_.data(),
@@ -767,10 +754,6 @@ TensorView TensorStore::TempTensorSubStore::temp_tr_Xn(int64_t batch_size,
                                      int64_t seq_len) const {
   return prefix_batch_seq(tr_Xn_, batch_size, seq_len, "temp_tr_Xn",
                           static_cast<int64_t>(cfg_.model.d_model));
-}
-
-TensorView TensorStore::TempTensorSubStore::temp_bw_XnT(int64_t rows) const {
-  return prefix_storage(bw_XnT_, {static_cast<int64_t>(cfg_.model.d_model), rows});
 }
 
 
@@ -1141,9 +1124,6 @@ TensorView TensorStore::temp_tr_Xn(int64_t rows) const {
 TensorView TensorStore::temp_tr_Xn(int64_t batch_size,
                                      int64_t seq_len) const {
   return temp_tensor_substore_->temp_tr_Xn(batch_size, seq_len);
-}
-TensorView TensorStore::temp_bw_XnT(int64_t rows) const {
-  return temp_tensor_substore_->temp_bw_XnT(rows);
 }
 TensorView TensorStore::temp_bw_d_xn(int64_t rows) const {
   return temp_tensor_substore_->temp_bw_d_xn(rows);

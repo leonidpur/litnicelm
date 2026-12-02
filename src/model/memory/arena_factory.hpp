@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "shared_op_region.hpp"
 #include "slice_request.hpp"
 
 #include <litnicelm_utils/layout_slice.hpp>
@@ -15,9 +16,9 @@
 // Lays out node SliceRequests inside a temp layout and hands the resulting
 // views back to the nodes.
 //
-// Every request currently gets a slice of its own, so the layout is the one
-// the named temp accessors had. SliceLifetime::Op is recorded so that Op
-// slices of different nodes can later share memory without touching nodes.
+// Without a SharedOpRegion every request gets a slice of its own. With one,
+// SliceLifetime::Op requests are reserved once in the region and every
+// layer's slice of that name points there (training temp layout).
 class ArenaFactory {
 public:
   // Appends "<prefix><request.name>" for each request at the next aligned
@@ -25,6 +26,20 @@ public:
   static void append(const std::string &prefix,
                      const std::vector<SliceRequest> &requests,
                      const PrecisionPolicy &precision, uint64_t alignment,
+                     std::vector<LayoutSlice> &slices, uint64_t &cursor);
+
+  // Reserves each SliceLifetime::Op request (by its node-local name) in
+  // `region` at the next aligned offset from `cursor`, in request order.
+  static void reserve_op(const std::vector<SliceRequest> &requests,
+                         const PrecisionPolicy &precision, uint64_t alignment,
+                         SharedOpRegion &region, uint64_t &cursor);
+
+  // As append(), but each SliceLifetime::Op request is placed at its offset
+  // in `region` (reserved by reserve_op) instead of at `cursor`.
+  static void append(const std::string &prefix,
+                     const std::vector<SliceRequest> &requests,
+                     const PrecisionPolicy &precision, uint64_t alignment,
+                     const SharedOpRegion &region,
                      std::vector<LayoutSlice> &slices, uint64_t &cursor);
 
   // The views of those slices in an arena of arena_bytes laid out by

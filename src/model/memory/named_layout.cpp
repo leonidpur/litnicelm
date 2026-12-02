@@ -4,6 +4,7 @@
 
 #include "named_layout.hpp"
 #include "arena_factory.hpp"
+#include "shared_op_region.hpp"
 #include "attention/attention_dims.hpp"
 
 #include <config.hpp>
@@ -270,37 +271,59 @@ NamedLayout NamedLayout::build_training_temp_layout(
   push_slice(layout.slices_, cfg.memory.alignment_bytes, "tr.Xn",
              NamedLayout::tensor_bytes(T, D, dtype, "tr.Xn"), cursor, dtype);
 
-  push_slice(layout.slices_, cfg.memory.alignment_bytes, "bw.XnT",
-             NamedLayout::tensor_bytes(D, T, dtype, "bw.XnT"), cursor, dtype);
   push_slice(layout.slices_, cfg.memory.alignment_bytes, "bw.d_xn",
              NamedLayout::tensor_bytes(T, D, dtype, "bw.d_xn"), cursor, dtype);
   push_slice(layout.slices_, cfg.memory.alignment_bytes, "bw.d_xlast",
              NamedLayout::tensor_bytes(T, D, dtype, "bw.d_xlast"), cursor, dtype);
+
+  // Buffers that live within one layer's forward or backward call are
+  // reserved once and shared by all layers (only one layer runs at a time);
+  // each still has its own offset, since several are live at once.
+  // bw.d_prev alternates between two buffers: layer l reads the gradient
+  // layer l+1 wrote while it writes its own.
+  const uint64_t align = cfg.memory.alignment_bytes;
+  const std::vector<SliceRequest> attention_requests =
+      algo.attention_slice_requests(training_attention_dims(cfg));
+  SharedOpRegion shared;
+  const auto reserve = [&](const std::string &name, uint64_t rows,
+                           uint64_t cols) {
+    shared.reserve(name,
+                   NamedLayout::tensor_bytes(rows, cols, dtype,
+                                             ("shared." + name).c_str()),
+                   dtype, align, cursor);
+  };
+  reserve("bw.d_prev.0", T, D);
+  reserve("bw.d_prev.1", T, D);
+  reserve("attn_out", T, D);
+  reserve("ffn_out", T, D);
+  ArenaFactory::reserve_op(attention_requests, precision, align, shared,
+                           cursor);
+  reserve("dln2", T, D);
+  reserve("dy_ln2", T, D);
+  reserve("dy_total", T, D);
+  reserve("dln1", T, D);
+  reserve("dx_ln1", T, D);
+  reserve("ffn.da", T, F);
 
   for (uint64_t l = 0; l < cfg.model.n_layers; ++l) {
     const std::string p = "layer" + std::to_string(l) + ".";
 
     push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ln1",
                NamedLayout::tensor_bytes(T, D, dtype, "layer.ln1"), cursor, dtype);
-    push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "bw.d_prev",
-               NamedLayout::tensor_bytes(T, D, dtype, "bw.d_prev"), cursor, dtype);
-    push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "attn_out",
-               NamedLayout::tensor_bytes(T, D, dtype, "layer.attn_out"),
-               cursor, dtype);
+    shared.place("bw.d_prev." + std::to_string(l % 2), p + "bw.d_prev",
+                 layout.slices_);
+    shared.place("attn_out", p + "attn_out", layout.slices_);
     push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "resid1",
                NamedLayout::tensor_bytes(T, D, dtype, "layer.resid1"),
                cursor, dtype);
     push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ln2",
                NamedLayout::tensor_bytes(T, D, dtype, "layer.ln2"), cursor, dtype);
-    push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn_out",
-               NamedLayout::tensor_bytes(T, D, dtype, "layer.ffn_out"),
-               cursor, dtype);
+    shared.place("ffn_out", p + "ffn_out", layout.slices_);
     push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "hidden",
                NamedLayout::tensor_bytes(T, D, dtype, "layer.hidden"),
                cursor, dtype);
 
-    ArenaFactory::append(p, algo.attention_slice_requests(training_attention_dims(cfg)),
-                         precision, cfg.memory.alignment_bytes,
+    ArenaFactory::append(p, attention_requests, precision, align, shared,
                          layout.slices_, cursor);
 
     push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.h",
@@ -310,23 +333,12 @@ NamedLayout NamedLayout::build_training_temp_layout(
                  NamedLayout::tensor_bytes(T, F, dtype, "ffn.a"), cursor, dtype);
     }
 
-    push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "dln2",
-               NamedLayout::tensor_bytes(T, D, dtype, "layer.dln2"), cursor, dtype);
-    push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "dy_ln2",
-               NamedLayout::tensor_bytes(T, D, dtype, "layer.dy_ln2"),
-               cursor, dtype);
-    push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "dy_total",
-               NamedLayout::tensor_bytes(T, D, dtype, "layer.dy_total"),
-               cursor, dtype);
-    push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "dln1",
-               NamedLayout::tensor_bytes(T, D, dtype, "layer.dln1"), cursor, dtype);
-    push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "dx_ln1",
-               NamedLayout::tensor_bytes(T, D, dtype, "layer.dx_ln1"),
-               cursor, dtype);
-
-
-    push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.da",
-               NamedLayout::tensor_bytes(T, F, dtype, "ffn.da"), cursor, dtype);
+    shared.place("dln2", p + "dln2", layout.slices_);
+    shared.place("dy_ln2", p + "dy_ln2", layout.slices_);
+    shared.place("dy_total", p + "dy_total", layout.slices_);
+    shared.place("dln1", p + "dln1", layout.slices_);
+    shared.place("dx_ln1", p + "dx_ln1", layout.slices_);
+    shared.place("ffn.da", p + "ffn.da", layout.slices_);
   }
 
   layout.total_bytes_ = NamedLayout::align_up(cursor, cfg.memory.alignment_bytes);

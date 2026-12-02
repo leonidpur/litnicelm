@@ -778,3 +778,54 @@ These entries back the v2 model card on the main branch of
   cmake --build build -j
   ctest --test-dir build -R 'gelu_ffn|relu_regression' --output-on-failure
   ```
+
+## C24: Shared per-layer work buffers; peak memory vs PyTorch
+
+- **Claim:** Training temp buffers that live only within one layer's forward
+  or backward call (`attn_out`, `ffn_out`, `dln2`, `dy_ln2`, `dy_total`,
+  `dln1`, `dx_ln1`, `ffn.da` and the attention slices with
+  `SliceLifetime::Op`) are laid out once and shared by all layers;
+  `bw.d_prev` alternates between two buffers; the unused `bw.XnT` is gone.
+  Results are unchanged, and peak GPU memory per process (CUDA context
+  included) is now BF16 `max_fused` 258 MiB vs PyTorch best compiled
+  340 MiB (0.76×), FP32 `portable_fused` 350 MiB vs 356 MiB (0.98×).
+  - Managed arenas, before → after this change: BF16 `max_fused`
+    118.6 → 94.6 MiB (−24.0), FP32 `portable_fused` 284.3 → 200.3 MiB
+    (−84.0), exactly the sizes of the removed per-layer copies. With the FFN
+    consolidation (C23) the arenas fell from C8's 128.6 and 304.3 MiB.
+  - Against the build before this change (commit 67af95d): CPU and OpenBLAS
+    training is byte for byte the same, per-step losses (17 digits) and final
+    checkpoint, for attention `unfused` and `fused_inplace` and presets
+    `unfused` and `portable_fused`, at 2 and 3 layers (16 cases). On CUDA the
+    forward records (top-5 logits for three prompts, 40 greedy characters)
+    are identical for `fused_inplace`, `fused_inplace_multistream` and
+    `portable_fused` in fp32 and bf16_mixed and for `max_fused`. CUDA fp32
+    training losses stay within the baseline's run-to-run spread (about
+    1e-6 per step). CUDA bf16_mixed training on this tiny config varies by
+    up to 0.8 per step between runs of the same build, so it was compared
+    as distributions over 10 runs per build and config: per-run mean losses
+    overlap, Mann-Whitney p 0.05–1.0 over 8 comparisons. Training with
+    `model_algo.debug_guards` passes (4 attention configs).
+- **Conditions:** Memory as C8 (shared conditions, median of 5 processes in
+  the gate runs) with the PyTorch figures of `run_180749`. Source as
+  committed; the measured branch build (`run_203530`) differs from it only by
+  the deletion of an unused function and a formatting revert. The CPU
+  byte-identity and ctest were rerun on the committed source. Recorded
+  2026-12-02 on x86_64 with GCC 14.2.0 (Release), an RTX 4070 Laptop GPU,
+  cuBLASLt 12.2.5.6, cuDNN 9.28.1.
+- **Standard:** As C8 for memory; byte comparison for CPU; for CUDA bf16
+  training, a two-sided Mann-Whitney U test on per-run mean losses.
+- **Evidence:** [`run_203530_gate_results.json`](../evidence/run_203530_gate_results.json)
+  (this change), [`run_215458_gate_results.json`](../evidence/run_215458_gate_results.json)
+  (commit 67af95d, same day), [`run_180749_results.json`](../evidence/run_180749_results.json)
+  (PyTorch). Comparison harness and logs on the external SSD under
+  `shared_temp/` (`compare.sh`, `cpu_final.log`, `fwd.log`, `cudatrain.log`,
+  `cudanull.log`, `many.log`, `many2.log`, `guards.log`).
+- **Reproduce:**
+
+  ```bash
+  ctest --test-dir build --output-on-failure
+  bash shared_temp/compare.sh cpu   # also fwd, cudatrain, many, guards
+  cd tools && LITNICELM_WORK_ROOT=<work root> ../.venv/bin/python -m vs_bench.gate \
+    --baseline <run_165719_gate_results.json> --pytorch-reference ../evidence/run_180749_results.json
+  ```

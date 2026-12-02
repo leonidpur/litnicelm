@@ -85,7 +85,6 @@ std::string infer_temp_purpose(const std::string &name) {
   if (name == "tr.loss") return "Scalar loss buffer";
   if (name == "tr.X" || name == "tr.Y" || name == "tr.Xn")
     return "Training hidden-state buffer";
-  if (name == "bw.XnT") return "Transposed normalized hidden states";
   if (name == "bw.d_xn" || name == "bw.d_xlast") return "Backward hidden gradients";
   if (name.find("layer") == 0 && name.find(".ln") != std::string::npos)
     return "Layernorm or residual workspace";
@@ -449,7 +448,6 @@ void ReportRenderer::report_tensor_store_topology(
       tensor_store.temp_tr_Xn(static_cast<int64_t>(cfg.training.batch_size),
                                 static_cast<int64_t>(cfg.training.train_seq_len)),
       infer_temp_purpose("tr.Xn")));
-  lines.push_back(tensor_metadata_row("bw.XnT", tensor_store.temp_bw_XnT(T), infer_temp_purpose("bw.XnT")));
   lines.push_back(tensor_metadata_row("bw.d_xn", tensor_store.temp_bw_d_xn(T), infer_temp_purpose("bw.d_xn")));
   lines.push_back(tensor_metadata_row("bw.d_xlast", tensor_store.temp_bw_d_xlast(T), infer_temp_purpose("bw.d_xlast")));
 

@@ -31,7 +31,9 @@ public:
                        const std::vector<SliceRequest> &requests,
                        const NodeSlices &slices, DeviceBackend &backend);
 
-  // requests, each followed by its guard slice.
+  // requests, each followed by its guard slice. A guard has its slice's
+  // lifetime, so it is laid out next to the slice wherever that goes (an Op
+  // slice's guard is in the shared region; its canary is never written).
   static std::vector<SliceRequest>
   with_guards(const std::vector<SliceRequest> &requests);
 

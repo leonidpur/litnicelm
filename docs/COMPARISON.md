@@ -97,22 +97,35 @@ BF16: flash attention is the largest single step at this sequence length.
 
 ### Memory
 
-Peak GPU memory per process (`nvidia-smi`, sampled every 100 ms):
+Peak GPU memory per process (`nvidia-smi`, sampled every 100 ms), LitniceLM
+with the shared per-layer work buffers (2026-12-02, gate run `run_203530`)
+against PyTorch from `run_180749`. Claim C24 in [CLAIMS.md](CLAIMS.md);
+results: [`run_203530_gate_results.json`](../evidence/run_203530_gate_results.json),
+[`run_215458_gate_results.json`](../evidence/run_215458_gate_results.json) (the build
+before the change).
 
 | precision | LitniceLM | PyTorch best compiled | ratio |
 |---|---:|---:|---:|
-| bf16 | 292 MiB (`max_fused`) | 340 MiB | 0.86× |
-| fp32 | 454 MiB (`portable_fused`) | 356 MiB | 1.28× |
+| bf16 | 258 MiB (`max_fused`) | 340 MiB | 0.76× |
+| fp32 | 350 MiB (`portable_fused`) | 356 MiB | 0.98× |
 
 - These figures include each process's CUDA context. The engines load
   different CUDA runtimes (LitniceLM 12.2, PyTorch 13.2), so part of each
   difference is context size.
-- LitniceLM's own allocations are also larger. Its managed arenas total
-  304 MiB in FP32 and 129 MiB in BF16, against a PyTorch allocator peak of
+- LitniceLM's own allocations are still larger. Its managed arenas total
+  200 MiB in FP32 and 95 MiB in BF16, against a PyTorch allocator peak of
   59 MiB in its best compiled mode. The two figures are measured differently
-  (reserved arenas vs `torch.cuda.max_memory_allocated`). The temp arena
-  keeps every layer's work buffers and transpose buffers that are never used;
-  reducing it is an open backlog item.
+  (reserved arenas vs `torch.cuda.max_memory_allocated`).
+- Where the reduction since C8 (292 / 454 MiB) came from, as managed-arena
+  MiB:
+
+  | precision / variant | C8 build | FFN consolidation | shared work buffers |
+  |---|---:|---:|---:|
+  | bf16 `max_fused` | 128.6 | -10.0 (118.6) | -24.0 (94.6) |
+  | fp32 `portable_fused` | 304.3 | -20.0 (284.3) | -84.0 (200.3) |
+
+  The C8-build column is from gate run `run_165719` (2026-11-29), which has
+  the same arena sizes as C8's `run_180749`.
 
 ### How it was measured
 
