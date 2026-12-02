@@ -4,9 +4,9 @@
 
 #include "tensor_store.hpp"
 #include "arena_factory.hpp"
-#include "attention_dims.hpp"
+#include "attention/attention_dims.hpp"
 #include "layout_cursor.hpp"
-#include "model_algo_factory.hpp"
+#include "composition/model_algo_factory.hpp"
 
 #include <litnicelm_utils/checks.hpp>
 

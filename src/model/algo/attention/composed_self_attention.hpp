@@ -6,10 +6,10 @@
 
 #include <config.hpp>
 #include "attention_dims.hpp"
-#include "i_attention_core.hpp"
-#include "i_output_projection.hpp"
-#include "i_position_encoding.hpp"
-#include "i_qkv_projection.hpp"
+#include "attention/core/i_attention_core.hpp"
+#include "attention/projection/i_output_projection.hpp"
+#include "position_encoding/i_position_encoding.hpp"
+#include "attention/projection/i_qkv_projection.hpp"
 #include "i_self_attention.hpp"
 #include "linear_params.hpp"
 #include "slice_request.hpp"

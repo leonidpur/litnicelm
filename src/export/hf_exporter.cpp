@@ -4,14 +4,14 @@
 
 #include "hf_exporter.hpp"
 
-#include "algo/position_encoding.hpp"
+#include "position_encoding/position_encoding.hpp"
 #include "backend/device_backend.hpp"
 #include "checkpoint.hpp"
 #include "export_events.hpp"
 #include "memory/inference_memory_manager.hpp"
 #include "memory/precision_policy.hpp"
-#include "model_algo_config.hpp"
-#include "model_algo_factory.hpp"
+#include "composition/model_algo_config.hpp"
+#include "composition/model_algo_factory.hpp"
 #include "runtime_config.hpp"
 #include "safetensors_writer.hpp"
 #include <litnicelm_utils/format_utils.hpp>

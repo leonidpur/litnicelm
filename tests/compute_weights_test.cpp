@@ -16,8 +16,8 @@
 #include "memory/named_layout.hpp"
 #include "memory/precision_policy.hpp"
 #include "memory/tensor_store.hpp"
-#include "model_algo_config.hpp"
-#include "model_algo_factory.hpp"
+#include "composition/model_algo_config.hpp"
+#include "composition/model_algo_factory.hpp"
 
 #include <config.hpp>
 #include <litnicelm_utils/bf16.hpp>

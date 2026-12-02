@@ -13,15 +13,15 @@
 //
 // Usage: litnice_kv_cache_attention_test <backend plugin .so>
 
-#include "attention_dims.hpp"
+#include "attention/attention_dims.hpp"
 #include "backend/backend_plugin_api.hpp"
 #include "backend/device_backend.hpp"
-#include "kv_cache_attention.hpp"
-#include "kv_cached_attention_core.hpp"
+#include "attention/kv_cache_attention.hpp"
+#include "attention/core/kv_cached_attention_core.hpp"
 #include "ops.hpp"
 #include "slice_request.hpp"
 #include "tensor.hpp"
-#include "unfused_attention_core.hpp"
+#include "attention/core/unfused_attention_core.hpp"
 #include <config.hpp>
 #include <litnicelm_utils/bf16.hpp>
 

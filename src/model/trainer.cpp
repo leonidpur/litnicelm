@@ -10,7 +10,7 @@
 #include <litnicelm_utils/log.hpp>
 #include "model_events.hpp"
 #include "memory/training_memory_manager.hpp"
-#include "model_algo_factory.hpp"
+#include "composition/model_algo_factory.hpp"
 #include "report_renderer.hpp"
 #include "runtime_config.hpp"
 #include "training_session_controller.hpp"

@@ -4,10 +4,10 @@
 
 #include "named_layout.hpp"
 #include "arena_factory.hpp"
-#include "attention_dims.hpp"
+#include "attention/attention_dims.hpp"
 
 #include <config.hpp>
-#include "model_algo_factory.hpp"
+#include "composition/model_algo_factory.hpp"
 #include "precision_policy.hpp"
 
 #include <litnicelm_utils/checks.hpp>

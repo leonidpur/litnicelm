@@ -4,15 +4,15 @@
 
 #pragma once
 
-#include "attention_dims.hpp"
-#include "i_attention_core.hpp"
+#include "attention/attention_dims.hpp"
+#include "attention/core/i_attention_core.hpp"
 #include "ffn/i_ffn.hpp"
-#include "i_output_head.hpp"
-#include "i_output_projection.hpp"
-#include "i_qkv_projection.hpp"
+#include "output_head/i_output_head.hpp"
+#include "attention/projection/i_output_projection.hpp"
+#include "attention/projection/i_qkv_projection.hpp"
 #include "linear_params.hpp"
-#include "i_position_encoding.hpp"
-#include "i_self_attention.hpp"
+#include "position_encoding/i_position_encoding.hpp"
+#include "attention/i_self_attention.hpp"
 #include "model_algo_config.hpp"
 #include "slice_request.hpp"
 

@@ -4,7 +4,7 @@
 
 #include "gradient_store.hpp"
 #include "layout_cursor.hpp"
-#include "model_algo_factory.hpp"
+#include "composition/model_algo_factory.hpp"
 
 #include <litnicelm_utils/checks.hpp>
 

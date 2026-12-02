@@ -8,7 +8,7 @@
 #include <litnicelm_utils/text_io.hpp>
 #include <litnicelm_utils/log.hpp>
 #include "training_session_controller_components_events.hpp"
-#include "model_algo_factory.hpp"
+#include "composition/model_algo_factory.hpp"
 
 #include <filesystem>
 #include <iomanip>

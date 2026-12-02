@@ -7,7 +7,7 @@
 #include "slice_request.hpp"
 
 #include <config.hpp>
-#include "model_algo_factory.hpp"
+#include "composition/model_algo_factory.hpp"
 #include "named_layout.hpp"
 #include "backend/device_backend.hpp"
 #include "tensor.hpp"

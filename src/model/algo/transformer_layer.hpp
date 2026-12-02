@@ -7,8 +7,8 @@
 #include <config.hpp>
 #include "gradient_store.hpp"
 #include "ffn/i_ffn.hpp"
-#include "i_self_attention.hpp"
-#include "model_algo_factory.hpp"
+#include "attention/i_self_attention.hpp"
+#include "composition/model_algo_factory.hpp"
 #include "ops.hpp"
 #include "training_observer.hpp"
 #include "tensor_store.hpp"

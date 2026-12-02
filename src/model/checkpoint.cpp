@@ -3,8 +3,8 @@
 // https://github.com/leonidpur/litnicelm
 
 #include "checkpoint.hpp"
-#include "i_position_encoding.hpp"
-#include "model_algo_factory.hpp"
+#include "position_encoding/i_position_encoding.hpp"
+#include "composition/model_algo_factory.hpp"
 #include <litnicelm_utils/text_io.hpp>
 #include <litnicelm_utils/hash_utils.hpp>
 #include <litnicelm_utils/log.hpp>

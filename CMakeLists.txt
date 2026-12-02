@@ -18,7 +18,13 @@ set(MAIN_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
 file(GLOB MODEL_SOURCES CONFIGURE_DEPENDS
     src/model/*.cpp
     src/model/algo/*.cpp
+    src/model/algo/attention/*.cpp
+    src/model/algo/attention/core/*.cpp
+    src/model/algo/attention/projection/*.cpp
+    src/model/algo/composition/*.cpp
     src/model/algo/ffn/*.cpp
+    src/model/algo/output_head/*.cpp
+    src/model/algo/position_encoding/*.cpp
     src/model/memory/*.cpp
     src/model/backend/*.cpp
     src/observers/*.cpp

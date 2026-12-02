@@ -5,7 +5,7 @@
 #pragma once
 
 #include <config.hpp>
-#include "attention_dims.hpp"
+#include "attention/attention_dims.hpp"
 #include "i_attention_core.hpp"
 #include "ops.hpp"
 #include "slice_request.hpp"

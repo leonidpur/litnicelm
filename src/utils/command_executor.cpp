@@ -7,7 +7,7 @@
 #include "hf_exporter.hpp"
 #include <inference.hpp>
 #include "program_terminal.hpp"
-#include "variant_catalog.hpp"
+#include "composition/variant_catalog.hpp"
 #include "trainer.hpp"
 #include <tokenizer_factory.hpp>
 

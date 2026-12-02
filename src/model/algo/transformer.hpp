@@ -6,10 +6,10 @@
 
 #include <config.hpp>
 #include "gradient_store.hpp"
-#include "i_position_encoding.hpp"
-#include "model_algo_config.hpp"
-#include "model_algo_factory.hpp"
-#include "i_output_head.hpp"
+#include "position_encoding/i_position_encoding.hpp"
+#include "composition/model_algo_config.hpp"
+#include "composition/model_algo_factory.hpp"
+#include "output_head/i_output_head.hpp"
 #include "training_observer.hpp"
 #include "ops.hpp"
 #include "tensor_store.hpp"

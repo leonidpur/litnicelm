@@ -15,8 +15,8 @@
 #include "checkpoint.hpp"
 #include "memory/inference_memory_manager.hpp"
 #include "memory/precision_policy.hpp"
-#include "model_algo_config.hpp"
-#include "model_algo_factory.hpp"
+#include "composition/model_algo_config.hpp"
+#include "composition/model_algo_factory.hpp"
 #include "runtime_config.hpp"
 #include <tokenizer_factory.hpp>
 

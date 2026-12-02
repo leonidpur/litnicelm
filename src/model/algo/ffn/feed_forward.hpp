@@ -7,7 +7,7 @@
 #include <config.hpp>
 #include "ffn_base.hpp"
 #include "linear_params.hpp"
-#include "model_algo_config.hpp"
+#include "composition/model_algo_config.hpp"
 #include "ops.hpp"
 #include "tensor_store.hpp"
 

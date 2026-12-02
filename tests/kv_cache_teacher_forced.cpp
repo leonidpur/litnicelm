@@ -18,7 +18,7 @@
 #include "checkpoint.hpp"
 #include "host_tensor_stage.hpp"
 #include "memory/inference_memory_manager.hpp"
-#include "model_algo_factory.hpp"
+#include "composition/model_algo_factory.hpp"
 #include "ops.hpp"
 #include "runtime_config.hpp"
 #include "transformer.hpp"

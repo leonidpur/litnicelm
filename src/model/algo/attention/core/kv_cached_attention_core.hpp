@@ -5,7 +5,7 @@
 #pragma once
 
 #include "i_attention_core.hpp"
-#include "kv_cache_attention.hpp"
+#include "attention/kv_cache_attention.hpp"
 
 #include <memory>
 
