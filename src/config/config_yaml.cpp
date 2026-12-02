@@ -39,7 +39,6 @@
   X(bk_layer_dx) \
   X(bk_ffn_dW2) \
   X(bk_ffn_db2) \
-  X(bk_ffn_da) \
   X(bk_ffn_dh) \
   X(bk_ffn_dW1) \
   X(bk_ffn_db1) \
@@ -140,14 +139,17 @@ std::string config_to_yaml(const Config &cfg) {
     << "  n_layers: " << cfg.model.n_layers << "\n"
     << "  n_heads: " << cfg.model.n_heads << "\n"
     << "  d_model: " << cfg.model.d_model << "\n"
-    << "  d_ff: " << cfg.model.d_ff << "\n\n";
+    << "  d_ff: " << cfg.model.d_ff << "\n";
+  if (cfg.model.activation != "relu") {
+    y << "  activation: " << quoted(cfg.model.activation) << "\n";
+  }
+  y << "\n";
 
   y << "model_algo:\n";
   if (!cfg.model_algo.preset.empty()) {
     y << "  preset: " << quoted(cfg.model_algo.preset) << "\n";
   }
   y << "  attention: " << quoted(cfg.model_algo.attention) << "\n"
-    << "  ffn: " << quoted(cfg.model_algo.ffn) << "\n"
     << "  position_encoding: " << quoted(cfg.model_algo.position_encoding)
     << "\n"
     << "  projections: " << quoted(cfg.model_algo.projections) << "\n"

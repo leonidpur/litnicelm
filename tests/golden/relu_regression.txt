@@ -1,0 +1,132 @@
+platform x86_64 GNU-14.2.0 Release [] | x86_64 | gpu NVIDIA GeForce RTX 4070 Laptop GPU | libcublasLt.so.12.2.5.6
+cpu [ConvergenceMonitor] New best train loss 2.1300 at epoch 1
+cpu [ConvergenceMonitor] New best train loss 1.5797 at epoch 2 (previous 2.1300)
+cpu [ConvergenceMonitor] New best train loss 1.2608 at epoch 3 (previous 1.5797)
+cpu [ConvergenceMonitor] New best train loss 1.1567 at epoch 4 (previous 1.2608)
+cpu [ConvergenceMonitor] New best train loss 1.0392 at epoch 5 (previous 1.1567)
+cpu [ConvergenceMonitor] New best train loss 0.9787 at epoch 6 (previous 1.0392)
+cpu [ConvergenceMonitor] New best train loss 0.8737 at epoch 7 (previous 0.9787)
+cpu [ConvergenceMonitor] New best train loss 0.8271 at epoch 8 (previous 0.8737)
+cpu [ConvergenceMonitor] New best train loss 0.7682 at epoch 9 (previous 0.8271)
+cpu [ConvergenceMonitor] New best train loss 0.7336 at epoch 10 (previous 0.7682)
+cpu checkpoint 203f0df9ae66b594ef47b5be842f58d3d159b306be411a91bdcaea546af44a81
+cuda_fp32 Prompt="a b c "
+cuda_fp32 Argmax: id=4 token="b"
+cuda_fp32 Entropy: 1.019593
+cuda_fp32 Top-5 next-token distribution:
+cuda_fp32 1. id=4 token="b" logit=3.544304 prob=0.746519
+cuda_fp32 2. id=6 token="a" logit=1.642214 prob=0.111423
+cuda_fp32 3. id=5 token="c" logit=0.852743 prob=0.050595
+cuda_fp32 4. id=8 token="e" logit=-0.229069 prob=0.017151
+cuda_fp32 5. id=1 token=" " logit=-0.467612 prob=0.013511
+cuda_fp32 Prompt="e d f d f e"
+cuda_fp32 Argmax: id=1 token=" "
+cuda_fp32 Entropy: 0.075441
+cuda_fp32 Top-5 next-token distribution:
+cuda_fp32 1. id=1 token=" " logit=5.365032 prob=0.990466
+cuda_fp32 2. id=7 token="
+cuda_fp32 " logit=-1.161482 prob=0.001450
+cuda_fp32 3. id=4 token="b" logit=-1.329803 prob=0.001225
+cuda_fp32 4. id=8 token="e" logit=-1.450111 prob=0.001087
+cuda_fp32 5. id=5 token="c" logit=-1.543281 prob=0.000990
+cuda_fp32 Prompt="k m n n k"
+cuda_fp32 Argmax: id=1 token=" "
+cuda_fp32 Entropy: 0.075785
+cuda_fp32 Top-5 next-token distribution:
+cuda_fp32 1. id=1 token=" " logit=5.352204 prob=0.990426
+cuda_fp32 2. id=7 token="
+cuda_fp32 " logit=-1.163725 prob=0.001466
+cuda_fp32 3. id=2 token="m" logit=-1.407796 prob=0.001148
+cuda_fp32 4. id=8 token="e" logit=-1.438919 prob=0.001113
+cuda_fp32 5. id=4 token="b" logit=-1.457153 prob=0.001093
+cuda_fp32 n m k m k k k k k k k k k k k k k k k k k k k k 
+cuda_bf16_mixed Prompt="a b c "
+cuda_bf16_mixed Argmax: id=4 token="b"
+cuda_bf16_mixed Entropy: 1.019330
+cuda_bf16_mixed Top-5 next-token distribution:
+cuda_bf16_mixed 1. id=4 token="b" logit=3.545547 prob=0.746579
+cuda_bf16_mixed 2. id=6 token="a" logit=1.643571 prob=0.111444
+cuda_bf16_mixed 3. id=5 token="c" logit=0.853661 prob=0.050583
+cuda_bf16_mixed 4. id=8 token="e" logit=-0.227776 prob=0.017153
+cuda_bf16_mixed 5. id=1 token=" " logit=-0.472976 prob=0.013423
+cuda_bf16_mixed Prompt="e d f d f e"
+cuda_bf16_mixed Argmax: id=1 token=" "
+cuda_bf16_mixed Entropy: 0.075366
+cuda_bf16_mixed Top-5 next-token distribution:
+cuda_bf16_mixed 1. id=1 token=" " logit=5.365952 prob=0.990477
+cuda_bf16_mixed 2. id=7 token="
+cuda_bf16_mixed " logit=-1.162234 prob=0.001448
+cuda_bf16_mixed 3. id=4 token="b" logit=-1.328515 prob=0.001226
+cuda_bf16_mixed 4. id=8 token="e" logit=-1.450852 prob=0.001085
+cuda_bf16_mixed 5. id=5 token="c" logit=-1.542269 prob=0.000990
+cuda_bf16_mixed Prompt="k m n n k"
+cuda_bf16_mixed Argmax: id=1 token=" "
+cuda_bf16_mixed Entropy: 0.075713
+cuda_bf16_mixed Top-5 next-token distribution:
+cuda_bf16_mixed 1. id=1 token=" " logit=5.353616 prob=0.990437
+cuda_bf16_mixed 2. id=7 token="
+cuda_bf16_mixed " logit=-1.164425 prob=0.001462
+cuda_bf16_mixed 3. id=2 token="m" logit=-1.406043 prob=0.001149
+cuda_bf16_mixed 4. id=8 token="e" logit=-1.436278 prob=0.001114
+cuda_bf16_mixed 5. id=4 token="b" logit=-1.458264 prob=0.001090
+cuda_bf16_mixed n m k m k k k k k k k k k k k k k k k k k k k k 
+cuda_portable_fused Prompt="a b c "
+cuda_portable_fused Argmax: id=4 token="b"
+cuda_portable_fused Entropy: 1.019330
+cuda_portable_fused Top-5 next-token distribution:
+cuda_portable_fused 1. id=4 token="b" logit=3.545547 prob=0.746579
+cuda_portable_fused 2. id=6 token="a" logit=1.643571 prob=0.111444
+cuda_portable_fused 3. id=5 token="c" logit=0.853661 prob=0.050583
+cuda_portable_fused 4. id=8 token="e" logit=-0.227776 prob=0.017153
+cuda_portable_fused 5. id=1 token=" " logit=-0.472976 prob=0.013423
+cuda_portable_fused Prompt="e d f d f e"
+cuda_portable_fused Argmax: id=1 token=" "
+cuda_portable_fused Entropy: 0.075366
+cuda_portable_fused Top-5 next-token distribution:
+cuda_portable_fused 1. id=1 token=" " logit=5.365952 prob=0.990477
+cuda_portable_fused 2. id=7 token="
+cuda_portable_fused " logit=-1.162234 prob=0.001448
+cuda_portable_fused 3. id=4 token="b" logit=-1.328515 prob=0.001226
+cuda_portable_fused 4. id=8 token="e" logit=-1.450852 prob=0.001085
+cuda_portable_fused 5. id=5 token="c" logit=-1.542269 prob=0.000990
+cuda_portable_fused Prompt="k m n n k"
+cuda_portable_fused Argmax: id=1 token=" "
+cuda_portable_fused Entropy: 0.075713
+cuda_portable_fused Top-5 next-token distribution:
+cuda_portable_fused 1. id=1 token=" " logit=5.353616 prob=0.990437
+cuda_portable_fused 2. id=7 token="
+cuda_portable_fused " logit=-1.164425 prob=0.001462
+cuda_portable_fused 3. id=2 token="m" logit=-1.406043 prob=0.001149
+cuda_portable_fused 4. id=8 token="e" logit=-1.436278 prob=0.001114
+cuda_portable_fused 5. id=4 token="b" logit=-1.458264 prob=0.001090
+cuda_portable_fused n m k m k k k k k k k k k k k k k k k k k k k k 
+cuda_max_fused Prompt="a b c "
+cuda_max_fused Argmax: id=4 token="b"
+cuda_max_fused Entropy: 1.019483
+cuda_max_fused Top-5 next-token distribution:
+cuda_max_fused 1. id=4 token="b" logit=3.545184 prob=0.746541
+cuda_max_fused 2. id=6 token="a" logit=1.643233 prob=0.111442
+cuda_max_fused 3. id=5 token="c" logit=0.853451 prob=0.050588
+cuda_max_fused 4. id=8 token="e" logit=-0.228203 prob=0.017151
+cuda_max_fused 5. id=1 token=" " logit=-0.472148 prob=0.013438
+cuda_max_fused Prompt="e d f d f e"
+cuda_max_fused Argmax: id=1 token=" "
+cuda_max_fused Entropy: 0.075383
+cuda_max_fused Top-5 next-token distribution:
+cuda_max_fused 1. id=1 token=" " logit=5.365611 prob=0.990474
+cuda_max_fused 2. id=7 token="
+cuda_max_fused " logit=-1.162914 prob=0.001447
+cuda_max_fused 3. id=4 token="b" logit=-1.328446 prob=0.001226
+cuda_max_fused 4. id=8 token="e" logit=-1.450454 prob=0.001086
+cuda_max_fused 5. id=5 token="c" logit=-1.542833 prob=0.000990
+cuda_max_fused Prompt="k m n n k"
+cuda_max_fused Argmax: id=1 token=" "
+cuda_max_fused Entropy: 0.076085
+cuda_max_fused Top-5 next-token distribution:
+cuda_max_fused 1. id=1 token=" " logit=5.348636 prob=0.990383
+cuda_max_fused 2. id=7 token="
+cuda_max_fused " logit=-1.165177 prob=0.001469
+cuda_max_fused 3. id=2 token="m" logit=-1.406582 prob=0.001154
+cuda_max_fused 4. id=8 token="e" logit=-1.434935 prob=0.001121
+cuda_max_fused 5. id=4 token="b" logit=-1.456088 prob=0.001098
+cuda_max_fused n m k m k k k k k k k k k k k k k k k k k k k k 

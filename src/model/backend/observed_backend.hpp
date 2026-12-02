@@ -41,6 +41,10 @@ public:
                      TensorView &dx) override;
   void relu_backward_inplace(const TensorView &preact,
                              TensorView &dout_dx) override;
+  void add_bias_gelu_rowwise(const TensorView &x, const TensorView &bias_1xC,
+                             TensorView &pre, TensorView &out) override;
+  void gelu_backward(const TensorView &pre, const TensorView &dout,
+                     TensorView &dx) override;
   void row_sum(const TensorView &x, TensorView &out_1xC) override;
   void gemm(const TensorView &a, const TensorView &b, TensorView &out) override;
   void gemm_ranked_matrix_rhs(const TensorView &a, const TensorView &b,
@@ -124,6 +128,14 @@ public:
   void linear_backward_params_accumulate(const TensorView &x,
                                          const TensorView &dy, TensorView &dw,
                                          TensorView &dbias) override;
+  void linear_forward_gelu(const TensorView &x, const TensorView &w,
+                           const TensorView &bias, TensorView &out) override;
+  void linear_forward_gelu_aux(const TensorView &x, const TensorView &w,
+                               const TensorView &bias, TensorView &out,
+                               TensorView &aux) override;
+  void linear_backward_input_dgelu(const TensorView &dy, const TensorView &w,
+                                   const TensorView &aux,
+                                   TensorView &dx) override;
   void adamw_step(TensorView &params, const TensorView &grads, TensorView &m,
                   TensorView &v, uint64_t step, float learning_rate,
                   float beta1, float beta2, float weight_decay,

@@ -119,6 +119,17 @@ void ObservedBackend::relu_backward_inplace(const TensorView &preact,
   ObserverScope observed(observers_, OpId::ReluBackwardInplace);
   wrapped_->relu_backward_inplace(preact, dout_dx);
 }
+void ObservedBackend::add_bias_gelu_rowwise(const TensorView &x,
+                                            const TensorView &bias,
+                                            TensorView &pre, TensorView &out) {
+  ObserverScope observed(observers_, OpId::AddBiasGeluRowwise);
+  wrapped_->add_bias_gelu_rowwise(x, bias, pre, out);
+}
+void ObservedBackend::gelu_backward(const TensorView &pre,
+                                    const TensorView &dout, TensorView &dx) {
+  ObserverScope observed(observers_, OpId::GeluBackward);
+  wrapped_->gelu_backward(pre, dout, dx);
+}
 void ObservedBackend::row_sum(const TensorView &x, TensorView &out) {
   ObserverScope observed(observers_, OpId::RowSum); wrapped_->row_sum(x, out);
 }
@@ -305,6 +316,28 @@ void ObservedBackend::linear_backward_params_accumulate(const TensorView &x,
                                                         TensorView &dbias) {
   ObserverScope observed(observers_, OpId::LinearBackwardParamsAccumulate);
   wrapped_->linear_backward_params_accumulate(x, dy, dw, dbias);
+}
+void ObservedBackend::linear_forward_gelu(const TensorView &x,
+                                          const TensorView &w,
+                                          const TensorView &bias,
+                                          TensorView &out) {
+  ObserverScope observed(observers_, OpId::LinearForwardGelu);
+  wrapped_->linear_forward_gelu(x, w, bias, out);
+}
+void ObservedBackend::linear_forward_gelu_aux(const TensorView &x,
+                                              const TensorView &w,
+                                              const TensorView &bias,
+                                              TensorView &out,
+                                              TensorView &aux) {
+  ObserverScope observed(observers_, OpId::LinearForwardGeluAux);
+  wrapped_->linear_forward_gelu_aux(x, w, bias, out, aux);
+}
+void ObservedBackend::linear_backward_input_dgelu(const TensorView &dy,
+                                                  const TensorView &w,
+                                                  const TensorView &aux,
+                                                  TensorView &dx) {
+  ObserverScope observed(observers_, OpId::LinearBackwardInputDgelu);
+  wrapped_->linear_backward_input_dgelu(dy, w, aux, dx);
 }
 void ObservedBackend::adamw_step(TensorView &params, const TensorView &grads,
                                  TensorView &m, TensorView &v, uint64_t step,

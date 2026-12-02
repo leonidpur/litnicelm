@@ -20,11 +20,17 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace {
 constexpr uint32_t kCheckpointMagic = 0x4C474354; // "LGCT" (4 bytes)
+// v7: ReLU models (reserved == 0). v8: the v7 layout with a non-ReLU
+// activation in reserved, so binaries that read only v7 (and ignore
+// reserved) refuse the file instead of running it as ReLU.
 constexpr uint32_t kCurrentFormatVersion = 7;
+constexpr uint32_t kActivationFormatVersion = 8;
 constexpr uint32_t kCurrentAlgoVersion = 1;
 constexpr size_t kConfVersionMax = 32;
 constexpr size_t kPositionEncodingMax = 16;
@@ -48,6 +54,7 @@ struct CkptHeaderV6 {
   uint64_t alignment_bytes = 0;
   uint64_t global_step = 0;
   uint32_t epoch = 0;
+  // v8: the FFN activation (kActivationCodes); v7: 0 (ReLU).
   uint32_t reserved = 0;
   uint64_t data_bytes = 0;
   uint64_t adam_bytes = 0;
@@ -71,6 +78,29 @@ struct CkptPrefix {
   uint32_t magic = 0;
   uint32_t version = 0;
 };
+
+// model.activation as stored in the header's reserved field.
+const std::pair<const char *, uint32_t> kActivationCodes[] = {
+    {"relu", 0},
+    {"gelu_tanh", 1},
+};
+
+bool activation_code(const std::string &name, uint32_t &code) {
+  for (const auto &[entry, value] : kActivationCodes) {
+    if (name == entry) {
+      code = value;
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string activation_name(uint32_t code) {
+  for (const auto &[entry, value] : kActivationCodes) {
+    if (code == value) return entry;
+  }
+  return "unknown (" + std::to_string(code) + ")";
+}
 
 class StagingMemory {
 public:
@@ -340,8 +370,15 @@ bool save_checkpoint(const std::string &path, const ModelConfig &model,
     return false;
   }
 
+  uint32_t activation = 0;
+  if (!activation_code(model.activation, activation)) {
+    logger().log(model_events::kCheckpointValidationFailed,
+                 "cannot save unknown model.activation " + model.activation);
+    return false;
+  }
   CkptHeaderV7 h7;
-  h7.base.version = kCurrentFormatVersion;
+  h7.base.version = activation == 0 ? kCurrentFormatVersion : kActivationFormatVersion;
+  h7.base.reserved = activation;
   std::snprintf(h7.position_encoding, sizeof(h7.position_encoding), "%s",
                 position_encoding.name());
   CkptHeaderV6 &h = h7.base;
@@ -394,8 +431,8 @@ void set_error(std::string *error_detail, const std::string &text) {
   }
 }
 
-// Reads the magic, the format version (only kCurrentFormatVersion loads)
-// and the v7 header.
+// Reads the magic, the format version (v7 or v8 load) and the v7 header
+// (v8 has the same layout).
 bool read_header(std::ifstream &in, const std::string &path, CkptHeaderV7 &h7,
                  std::string *error_detail) {
   CkptPrefix pfx;
@@ -405,10 +442,12 @@ bool read_header(std::ifstream &in, const std::string &path, CkptHeaderV7 &h7,
     set_error(error_detail, "invalid magic number");
     return false;
   }
-  if (pfx.version != kCurrentFormatVersion) {
+  if (pfx.version != kCurrentFormatVersion && pfx.version != kActivationFormatVersion) {
     const std::string unsupported = "unsupported checkpoint format version " +
                                     std::to_string(pfx.version) + " (only v" +
-                                    std::to_string(kCurrentFormatVersion) + " is supported)";
+                                    std::to_string(kCurrentFormatVersion) + " and v" +
+                                    std::to_string(kActivationFormatVersion) +
+                                    " are supported)";
     logger().log(model_events::kCheckpointLoadFailed, unsupported + " in " + path);
     set_error(error_detail, unsupported);
     return false;
@@ -455,6 +494,12 @@ bool header_matches(const CkptHeaderV7 &h7, const std::string &path, const Model
   ok = check_eq_u64("adam_bytes", h.adam_bytes, adam_state.bytes, &mismatch) && ok;
   ok = check_eq_str("model_algo.position_encoding", h7.position_encoding,
                     position_encoding.name(), &mismatch) && ok;
+  if (h.version == kCurrentFormatVersion && h.reserved != 0) {
+    ok = check_eq_u32("v7 reserved", h.reserved, 0u, &mismatch) && ok;
+  } else {
+    ok = check_eq_str("model.activation", activation_name(h.reserved),
+                      model.activation, &mismatch) && ok;
+  }
   if (!ok) {
     logger().log(model_events::kCheckpointLoadFailed, "incompatible checkpoint " + path);
     set_error(error_detail, mismatch);

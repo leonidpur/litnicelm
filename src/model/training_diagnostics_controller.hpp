@@ -55,7 +55,6 @@ public:
 
   void bk_ffn_dW2(int layer, const TensorView &dW2) const;
   void bk_ffn_db2(int layer, const TensorView &db2) const;
-  void bk_ffn_da(int layer, const TensorView &da) const;
   void bk_ffn_dh(int layer, const TensorView &dh) const;
   void bk_ffn_dW1(int layer, const TensorView &dW1) const;
   void bk_ffn_db1(int layer, const TensorView &db1) const;

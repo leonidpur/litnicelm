@@ -305,7 +305,7 @@ NamedLayout NamedLayout::build_training_temp_layout(
 
     push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.h",
                NamedLayout::tensor_bytes(T, F, dtype, "ffn.h"), cursor, dtype);
-    if (algo.ffn_needs_activation_buffers()) {
+    if (algo.ffn_needs_activation_buffer(ModelRole::Training)) {
       push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.a",
                  NamedLayout::tensor_bytes(T, F, dtype, "ffn.a"), cursor, dtype);
     }
@@ -325,17 +325,8 @@ NamedLayout NamedLayout::build_training_temp_layout(
                cursor, dtype);
 
 
-    push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.aT",
-               NamedLayout::tensor_bytes(F, T, dtype, "ffn.aT"), cursor, dtype);
     push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.da",
                NamedLayout::tensor_bytes(T, F, dtype, "ffn.da"), cursor, dtype);
-    if (algo.ffn_needs_activation_buffers()) {
-      push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.dh",
-                 NamedLayout::tensor_bytes(T, F, dtype, "ffn.dh"),
-                 cursor, dtype);
-    }
-    push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.xT",
-               NamedLayout::tensor_bytes(D, T, dtype, "ffn.xT"), cursor, dtype);
   }
 
   layout.total_bytes_ = NamedLayout::align_up(cursor, cfg.memory.alignment_bytes);
@@ -424,7 +415,7 @@ NamedLayout NamedLayout::build_inference_temp_layout(
     push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.h",
                NamedLayout::tensor_bytes(S, F, dtype, "infer.ffn.h"),
                cursor, dtype);
-    if (algo.ffn_needs_activation_buffers()) {
+    if (algo.ffn_needs_activation_buffer(ModelRole::Inference)) {
       push_slice(layout.slices_, cfg.memory.alignment_bytes, p + "ffn.a",
                  NamedLayout::tensor_bytes(S, F, dtype, "infer.ffn.a"),
                  cursor, dtype);

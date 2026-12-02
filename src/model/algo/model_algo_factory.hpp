@@ -6,7 +6,7 @@
 
 #include "attention_dims.hpp"
 #include "i_attention_core.hpp"
-#include "i_ffn.hpp"
+#include "ffn/i_ffn.hpp"
 #include "i_output_head.hpp"
 #include "i_output_projection.hpp"
 #include "i_qkv_projection.hpp"
@@ -51,8 +51,10 @@ public:
   // core's, or multistream's; each followed by a guard slice under
   // model_algo.debug_guards.
   std::vector<SliceRequest> attention_slice_requests(const AttentionDims &dims) const;
-  // Non in-place FFNs keep the activation and its gradient in own buffers.
-  bool ffn_needs_activation_buffers() const;
+  // Whether the FFN has its own activation buffer, ffn.a: only GELU in
+  // training, which keeps the pre-activation in ffn.h for backward (GELU'
+  // needs it). ReLU, and inference, keep the activation in ffn.h.
+  bool ffn_needs_activation_buffer(ModelRole role) const;
 
 private:
   std::vector<SliceRequest>

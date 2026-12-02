@@ -22,11 +22,10 @@ enum class AttentionCoreKind {
 struct LayerComposition {
   ProjectionKind projections = ProjectionKind::Gemm;  // QKV and output
   AttentionCoreKind core = AttentionCoreKind::Unfused;
-  FFNImplKind ffn = FFNImplKind::Reference;
   OutputHeadKind output_head = OutputHeadKind::Unfused;
 
   // "unfused", "portable_fused" or "max_fused"; throws on any other name.
-  // portable_fused and max_fused use fused_linear projections and FFN (on every
+  // portable_fused and max_fused use fused_linear projections (on every
   // backend; Ops composes them where the backend has no kFusedOpLinear).
   // max_fused also uses the backend's fused attention, so it needs
   // bf16_mixed and a backend with kFusedOpCausalAttentionBf16Act.

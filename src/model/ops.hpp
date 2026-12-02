@@ -7,6 +7,13 @@
 #include "backend/device_backend.hpp"
 #include "tensor.hpp"
 
+#include <cstdint>
+
+// What Ops::linear_forward applies after the bias, before out's single
+// rounding. GeluTanh: 0.5 v (1 + tanh(sqrt(2/pi) (v + 0.044715 v^3))), in
+// FP32 for either precision variant.
+enum class Epilogue : uint32_t { None, Relu, GeluTanh };
+
 class Ops {
 public:
   explicit Ops(DeviceBackend &device_backend);
@@ -33,6 +40,13 @@ public:
                      TensorView &dx) const;
   void relu_backward_inplace(const TensorView &preact,
                              TensorView &dout_dx) const;
+  // out = gelu(x + bias) and, unless pre is empty, pre = x + bias; x may be
+  // the same tensor as pre or out.
+  void add_bias_gelu_rowwise(const TensorView &x, const TensorView &bias_1xC,
+                             TensorView &pre, TensorView &out) const;
+  // dx = dout * gelu'(pre); dx may be the same tensor as dout.
+  void gelu_backward(const TensorView &pre, const TensorView &dout,
+                     TensorView &dx) const;
   void row_sum(const TensorView &x, TensorView &out_1xC) const;
 
   void gemm(const TensorView &a, const TensorView &b, TensorView &out) const;
@@ -121,11 +135,30 @@ public:
                                  const TensorView &dout,
                                  const TensorView &stats, int64_t n_heads,
                                  float scale, TensorView &dqkv) const;
-  // out [..., out] = x [..., in] w [in, out] + bias [1, out], then ReLU if
-  // relu. The backend's fused op (kFusedOpLinear) when it has one, else
-  // gemm_ranked_matrix_rhs and add_bias_(relu_)rowwise.
+  // out [..., out] = x [..., in] w [in, out] + bias [1, out], then the
+  // epilogue's activation. The backend's fused op (kFusedOpLinear; for
+  // GeluTanh kFusedOpLinearGelu) when it has one, else
+  // gemm_ranked_matrix_rhs and add_bias_(relu_|gelu_)rowwise.
   void linear_forward(const TensorView &x, const TensorView &w,
-                      const TensorView &bias, bool relu, TensorView &out) const;
+                      const TensorView &bias, Epilogue epilogue,
+                      TensorView &out) const;
+  // As linear_forward with an activation (Relu or GeluTanh), and aux = x w +
+  // bias, the pre-activation that linear_backward_input_act takes. GeluTanh
+  // uses the backend's fused op when it has kFusedOpLinearGelu; otherwise
+  // (and for Relu) the GEMM writes aux and an elementwise op derives out.
+  void linear_forward_act_aux(const TensorView &x, const TensorView &w,
+                              const TensorView &bias, Epilogue epilogue,
+                              TensorView &out, TensorView &aux) const;
+  // dx [..., in] = (dy [..., out] w^T) * act'(aux), where aux [..., in] is
+  // the pre-activation linear_forward_act_aux stored when it produced this
+  // layer's input (None: no activation). GeluTanh uses the
+  // backend's fused op when it has kFusedOpLinearGelu (the product before
+  // dx's single rounding); otherwise gemm_ranked_matrix_rhs_t into dx and
+  // the activation's backward op in place (with BF16 activations, dx is
+  // then rounded twice).
+  void linear_backward_input_act(const TensorView &dy, const TensorView &w,
+                                 const TensorView &aux, Epilogue epilogue,
+                                 TensorView &dx) const;
   // dw = x^T dy, dbias = column sums of dy (overwritten). The fused op when
   // the backend has kFusedOpLinear, else gemm_ranked_reduce_lhs_t and row_sum.
   void linear_backward_params(const TensorView &x, const TensorView &dy,

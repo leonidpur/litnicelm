@@ -6,7 +6,7 @@
 
 #include <config.hpp>
 #include "gradient_store.hpp"
-#include "i_ffn.hpp"
+#include "ffn/i_ffn.hpp"
 #include "i_self_attention.hpp"
 #include "model_algo_factory.hpp"
 #include "ops.hpp"

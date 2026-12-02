@@ -16,13 +16,6 @@ enum class AttentionImplKind {
   CudnnFlash,
 };
 
-enum class FFNImplKind {
-  Reference,
-  FusedBiasRelu,
-  InplaceFusedBiasRelu,
-  FusedLinear,
-};
-
 // The variant in both attention projection slots (QKV and output).
 enum class ProjectionKind {
   Gemm,         // GEMM, then the bias as its own op
@@ -32,6 +25,13 @@ enum class ProjectionKind {
 // The variant in the output-head slot (final norm and LM head).
 enum class OutputHeadKind {
   Unfused,  // LayerNorm, then the LM-head GEMM, as separate ops
+};
+
+// The FFN's activation (model.activation): ReLU, or GELU in tanh form
+// (Hugging Face gelu_new).
+enum class ActivationKind {
+  Relu,
+  GeluTanh,
 };
 
 enum class PositionEncodingKind {
@@ -52,17 +52,17 @@ enum class ModelRole {
 
 struct ModelAlgoConfig {
   AttentionImplKind attention_impl = AttentionImplKind::Unfused;
-  FFNImplKind ffn_impl = FFNImplKind::Reference;
   PositionEncodingKind position_encoding = PositionEncodingKind::Learned;
   ProjectionKind projections = ProjectionKind::Gemm;
   OutputHeadKind output_head = OutputHeadKind::Unfused;
+  ActivationKind activation = ActivationKind::Relu;
   // Wrap attention in GuardedSelfAttention (model_algo.debug_guards).
   bool debug_guards = false;
 
-  // model_algo.preset, when set, chooses attention, projections, FFN and
-  // output head; it then requires model_algo.attention,
-  // model_algo.projections, model_algo.ffn and model_algo.output_head at
-  // their defaults.
+  // model_algo.preset, when set, chooses attention, projections and output
+  // head; it then requires model_algo.attention, model_algo.projections and
+  // model_algo.output_head at their defaults. The FFN has no variants: its
+  // activation is model.activation.
   static ModelAlgoConfig from_config(const Config &cfg);
 
   // The config names, in listing order; parsing accepts exactly these.
@@ -72,14 +72,18 @@ struct ModelAlgoConfig {
   // The precision an attention name is restricted to ("bf16_mixed"), or ""
   // when it runs in every precision.
   static std::string attention_precision(const std::string &name);
-  static const std::vector<std::string> &ffn_names();
   static const std::vector<std::string> &position_encoding_names();
   static const std::vector<std::string> &projection_names();
   static const std::vector<std::string> &output_head_names();
   static const std::string &attention_name(AttentionImplKind kind);
-  static const std::string &ffn_name(FFNImplKind kind);
+  static const std::vector<std::string> &activation_names();
+  static const std::string &activation_name(ActivationKind kind);
   static const std::string &projection_name(ProjectionKind kind);
   static const std::string &output_head_name(OutputHeadKind kind);
   // The attention a composition's core corresponds to.
   static AttentionImplKind attention_of(AttentionCoreKind core);
+
+private:
+  // Every name parsed to its kind; combinations not yet checked.
+  static ModelAlgoConfig parse_kinds(const Config &cfg);
 };

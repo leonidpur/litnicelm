@@ -62,6 +62,11 @@ enum class OpId : uint32_t {
   LinearBackwardParams,
   GemmRankedReduceLhsTAccumulate,
   LinearBackwardParamsAccumulate,
+  AddBiasGeluRowwise,
+  GeluBackward,
+  LinearForwardGelu,
+  LinearForwardGeluAux,
+  LinearBackwardInputDgelu,
   Count,
 };
 

@@ -41,7 +41,6 @@ struct TrainingConfig {
     bool bk_layer_dx;
     bool bk_ffn_dW2;
     bool bk_ffn_db2;
-    bool bk_ffn_da;
     bool bk_ffn_dh;
     bool bk_ffn_dW1;
     bool bk_ffn_db1;
@@ -166,6 +165,9 @@ struct ModelConfig {
   // with_tokenizer_vocab_size(). Until then it holds tokenizer.target_vocab_size.
   uint32_t vocab_size;
   uint32_t max_seq_len;
+  // The FFN activation: relu, or gelu_tanh (GELU in tanh form, Hugging Face
+  // gelu_new).
+  std::string activation = "relu";
 };
 
 struct MemoryConfig {
@@ -173,10 +175,11 @@ struct MemoryConfig {
 };
 
 struct ModelAlgoRuntimeConfig {
-  // unfused, portable_fused or max_fused; empty: attention and ffn below choose.
+  // unfused, portable_fused or max_fused; empty: attention and projections
+  // below choose. (model_algo.ffn is deprecated and ignored: the FFN is
+  // chosen by model.activation.)
   std::string preset;
   std::string attention = "unfused";
-  std::string ffn = "reference";
   std::string position_encoding = "learned";
   // The attention QKV and output projections: gemm or fused_linear.
   std::string projections = "gemm";

@@ -25,7 +25,67 @@ open: training and validation logits (deliberately not changed).
 - **AdamW epsilon.** The AdamW kernels use a fixed `kEps = 1e-8` and ignore
   `training.eps`.
 - **Memory.** 1.6× PyTorch at process level; the temp arena holds unused
-  transpose buffers (`attn.xT`, `ffn.aT`, ...) and all layers' work buffers.
+  transpose buffers (`attn.xT`, ...; the FFN's `ffn.aT` and `ffn.xT` were
+  removed 2026-12-02) and all layers' work buffers.
+
+## GELU FFN follow-ups (2026-12-01)
+
+- **Recompute `a` from `h` in backward.** `FeedForward` with GELU keeps both
+  the pre-activation `h` (`ffn.h`) and `a = gelu(h)` (`ffn.a`) per layer for
+  backward: one more `B * S * d_ff` slice per layer than with ReLU.
+  A variant could drop `ffn.a` and recompute `gelu(h)` into a shared buffer
+  before `dW2 = a^T dout`, trading one elementwise pass for that memory.
+- **DGELU_BGRAD for db1.** `db1` is a separate BGRADA GEMM (in
+  `linear_backward_params_accumulate`). `CUBLASLT_EPILOGUE_DGELU_BGRAD` would
+  produce dh and db1 in the input-gradient GEMM; it needs a contract for a
+  bias gradient that the weight-gradient GEMM then does not compute.
+- **BF16 GELU forward epilogues.** As with BIAS/RELU_BIAS (Phase 4 follow-up
+  below), CUDA 12.2's cuBLASLt has no GELU_AUX_BIAS or GELU_BIAS algorithm
+  for a BF16 output with an F32 bias, so bf16_mixed runs the GEMM plus
+  `add_bias_gelu_rowwise`. BF16 DGELU (no bias) does run in cuBLASLt.
+- **cuBLASLt skipped for prefix views.** `CublasLtLinear::try_*` require
+  `is_contiguous()`, which compares every stride. A batch-1 prefix of a
+  temp slice (inference with fewer tokens than `max_seq_len`, and every
+  decode step) has a non-matching outer stride although its rows are
+  contiguous, so those calls fall back to the GEMM plus kernel, for ReLU as
+  for GELU. Found while testing the GELU inference path; not changed.
+- **vs_bench / PyTorch tools reject GELU.** `tools/vs_bench/engines/torch_model.py`
+  and `tools/litnicelm_vs_pytorch/litnicelm_torch.py` raise on any
+  `activation_function` other than `relu`, so exported `gelu_new` models
+  cannot be compared there yet.
+- **Activation in run records.** The tracking observer records
+  `position_encoding` but not `model.activation`.
+
+## FFN consolidation follow-ups (2026-12-02)
+
+`FeedForward` is the only FFN (`model.activation` chooses ReLU or GELU);
+`model_algo.ffn` is deprecated.
+
+- **Backend switch for fused ops.** With the FFN variants gone, comparing the
+  fused path against GEMM + kernel needs a way to turn the backend's fused
+  ops off: a config or environment switch that masks `fused_ops()` (as
+  `tests/fused_ops_mask_backend.hpp` does in the tests), for benchmarking and
+  debugging.
+- **Rename `Epilogue` to `Activation`, merge with `ActivationKind`.** Ops'
+  `Epilogue {None, Relu, GeluTanh}` and the config's `ActivationKind {Relu,
+  GeluTanh}` describe the same choice; the factory converts one into the
+  other.
+- **Share one `ffn.da` across layers.** `ffn.da` (dh) lives only within one
+  layer's backward, but each layer has its own slice; one shared slice saves
+  `(n_layers - 1) * B * S * d_ff` activations.
+- **Consolidate the CUDA plugin on cuBLASLt.** The plugin's linear ops run
+  through cuBLASLt where it has an algorithm and through cuBLAS GEMM plus
+  kernels otherwise; one cuBLASLt path (with the kernels only for what it
+  cannot do) would remove the duplicate code.
+- **Fused ReLU backward.** ReLU's backward is always a GEMM plus the in-place
+  `relu_backward` kernel. cuBLASLt's RELU_AUX_BIAS forward (which writes the
+  ReLU bit mask as aux) with the DRELU backward epilogue would fuse it, as
+  GELU_AUX_BIAS / DGELU do for GELU.
+- **COMPARISON.md fusion ladder.** Its `unfused` and `fused_inplace` rows were
+  recorded with vs_bench's then `model_algo.ffn: inplace_fused_bias_relu`
+  (GEMM, then bias + ReLU as one kernel). vs_bench no longer sets the FFN, so
+  re-running those rows now uses `FeedForward` (cuBLASLt epilogues on CUDA).
+  Re-run, or note the commit the rows belong to.
 
 ## Phase 4 follow-up: BF16 forward epilogue (2026-11-09)
 

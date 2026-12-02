@@ -22,7 +22,6 @@ REPOSITORY = Path(__file__).resolve().parents[3]
 NATIVE_CONFIG = MappingProxyType(
     {
         "backend.library": "./build/liblitnice_backend_cublas_plugin.so",
-        "model_algo.ffn": "inplace_fused_bias_relu",
         "transformer_layers": 0,
         "parameter_bytes": 0,
         "optimizer_bytes": 0,
@@ -421,11 +420,10 @@ class LitniceLMEngine(Engine):
             section, separator, key = dotted.partition(".")
             text = _set_key(text, section if separator else None, key or section, value)
         if attention_mode.startswith("preset:"):
-            # The preset chooses attention, projections and FFN; the keys it
+            # The preset chooses attention and projections; the keys it
             # replaces must stay at their defaults.
             text = _set_key(text, "model_algo", "preset", attention_mode.split(":", 1)[1])
             text = _set_key(text, "model_algo", "attention", "unfused")
-            text = _set_key(text, "model_algo", "ffn", "reference")
         text = _set_key(
             text,
             "logging",

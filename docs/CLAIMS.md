@@ -659,3 +659,122 @@ These entries back the v2 model card on the main branch of
   ```bash
   ./build/litnicelm infer --config $K/samples/tsfull_fp32_infer.yaml --prompt "Once upon a time" --max_new 200 --temp 0.8 --top_p 0.95 --seed 12345
   ```
+
+## C22: GELU (tanh form) FFN activation; ReLU unchanged
+
+- **Note (2026-12-02):** the FFN class names and `model_algo.ffn` variants in
+  this entry are those of its commit; since C23 there is one FFN,
+  `FeedForward`, and `model_algo.ffn` is deprecated.
+- **Claim:** With `model.activation: gelu_tanh`, the FFN computes
+  `gelu(x W1 + b1) W2 + b2` with GPT-2's GELU (tanh form, Hugging Face
+  `gelu_new`). It works with the reference and `fused_linear` FFNs and every
+  preset, on the CPU, OpenBLAS and CUDA backends, and in fp32 and bf16_mixed
+  (CUDA). For a GPT-2-shaped FFN (d_model 768, d_ff 3072, 2 x 64 tokens), one
+  training forward and backward matches the same FFN in PyTorch float64
+  (`torch.nn.functional.gelu(approximate="tanh")`, autograd). The error, as
+  max |difference| / max |PyTorch| over out, dx, dW1, db1, dW2 and db2, is at
+  most 2.2e-6 (CPU fp32), 6.0e-7 (OpenBLAS fp32), 4.1e-6 (CUDA fp32) and
+  6.5e-3 (CUDA bf16_mixed). During training the fused GELU FFN keeps one more
+  temp slice of `B * S * d_ff` activations per layer than the ReLU fused FFN;
+  inference keeps no extra memory. With the default `relu`, results are
+  unchanged against the build of commit af06e9c:
+  - On CPU, the public CPU config's epoch losses and final checkpoint are byte
+    for byte the same.
+  - On CUDA, the forward pass is identical: top-5 logits and greedy text of
+    that checkpoint under the public CUDA config in fp32 and bf16_mixed, and
+    under the `portable_fused` and `max_fused` presets.
+  - CUDA training itself is not run-to-run deterministic, at the baseline
+    either.
+- **Conditions:** Source at the commit being described. Recorded 2026-12-01
+  on x86_64 with GCC 14.2.0 (Release), an RTX 4070 Laptop GPU and cuBLASLt
+  12.2.5.6, with PyTorch 2.15.0+cpu.
+  - On that cuBLASLt, fp32 runs the GELU_AUX_BIAS, GELU_BIAS and DGELU
+    epilogues.
+  - bf16_mixed has no algorithm for GELU_AUX_BIAS or GELU_BIAS, because they
+    need a BF16 output with an F32 bias. Those calls run as a GEMM plus an
+    elementwise kernel. DGELU runs in cuBLASLt.
+  - The ReLU golden values hold only on that platform; the test skips
+    elsewhere.
+- **Verification basis:** ctest `gelu_ffn_torch` (the PyTorch comparison),
+  `gelu_ffn_*` (fused against reference FFN, forced fallback, config
+  validation, temp-arena layout, allocation and report), `backend_ops_*`
+  (GELU op values, finite-difference gradient) and `relu_regression` (the
+  activation in the checkpoint, and ReLU against the baseline's golden
+  values). The memory delta was measured as the temp arena of 2 layers, 64
+  tokens, `d_ff` 64, bf16_mixed: 274,496 B (relu), 290,880 B (gelu_tanh),
+  307,264 B (reference FFN, gelu_tanh).
+- **Evidence:** `tests/gelu_ffn_torch_check.py`, `tests/gelu_ffn_test.cpp`,
+  `tests/backend_ops_test.cpp`, `tests/relu_regression.sh`,
+  `tests/golden/relu_regression.txt`. The runs are on the external SSD under
+  `gelu_baseline/`:
+  - `run1/` and `run2/`: baseline training runs.
+  - `fwd_base1/`: baseline forward records.
+  - `gelu_run1/`: GELU training on every backend and preset.
+  - `mem/`: the temp-arena measurement.
+  - `paths/`: op counts and cuBLASLt plan logs per precision.
+- **Reproduce:**
+
+  ```bash
+  cmake -S . -B build -DLITNICELM_TORCH_PYTHON=<python with numpy and torch>
+  cmake --build build -j
+  ctest --test-dir build -R 'gelu_ffn|backend_ops|relu_regression' --output-on-failure
+  ```
+
+## C23: One FFN (FeedForward) for ReLU and GELU; results unchanged
+
+- **Claim:** Every model uses the same FFN, `FeedForward`,
+  `out = act(x W1 + b1) W2 + b2` with `act` from `model.activation` (relu or
+  gelu_tanh), built only from the backend's linear ops (cuBLASLt epilogues on
+  CUDA where it has an algorithm, GEMM plus elementwise kernels otherwise).
+  `model_algo.ffn` still parses but is ignored.
+  - For a GPT-2-shaped FFN (d_model 768, d_ff 3072, 2 x 64 tokens), one
+    training forward and backward matches the same FFN in PyTorch float64
+    (autograd). The error, as max |difference| / max |PyTorch| over out, dx,
+    dW1, db1, dW2 and db2, is at most, for ReLU: 1.7e-6 (CPU fp32), 4.9e-7
+    (OpenBLAS fp32), 6.9e-7 (CUDA fp32), 5.4e-3 (CUDA bf16_mixed); for GELU:
+    2.2e-6, 6.0e-7, 4.1e-6 and 6.5e-3. For ReLU, the differences in dx, dW1
+    and db1 that elements at the kink (|h| below 1e-5 of max |h| in fp32,
+    1e-3 in bf16_mixed) can cause are excluded first.
+  - Against the build before this change (commit f504271), CPU and OpenBLAS
+    training is byte for byte the same, losses and final checkpoints, for
+    every former FFN variant (reference, fused_bias_relu,
+    inplace_fused_bias_relu, fused_linear) and preset with ReLU, and for
+    every combination that ran at the baseline with GELU (fused_bias_relu
+    and inplace_fused_bias_relu rejected GELU there; they now train to the
+    same checkpoint as the others). On CUDA the
+    forward records of the public configs are identical; CUDA training
+    losses stay within the baseline's own run-to-run spread (about 0.005).
+  - Training temp memory per layer: two FFN slices of `B * S * d_ff`
+    (`ffn.h`, `ffn.da`), plus `ffn.a` with GELU. Before, every FFN also had
+    the unused transposes `ffn.aT` (`d_ff * B * S`) and `ffn.xT`
+    (`d_model * B * S`), and the reference and fused_bias_relu FFNs also
+    `ffn.a` and `ffn.dh` (and `ffn.a` at inference). Inference keeps only
+    `ffn.h`.
+- **Conditions:** Source at the commit being described. Recorded 2026-12-02
+  on x86_64 with GCC 14.2.0 (Release), an RTX 4070 Laptop GPU and cuBLASLt
+  12.2.5.6, with PyTorch 2.15.0+cpu.
+- **Verification basis:** ctest `gelu_ffn_torch` (PyTorch, ReLU and GELU),
+  `gelu_ffn_*` (fused against forced fallback per activation and precision,
+  config including the deprecated keys, temp-arena layout, allocation and
+  report) and `relu_regression`. The regression harness
+  (`gelu_baseline/ffn_regress.sh`, 23 cases per activation) was run on the
+  baseline and on the new build. Temp arena of 2 layers, 64 tokens, `d_ff`
+  64, bf16_mixed, before and after: relu 274,496 B (fused_linear,
+  inplace_fused_bias_relu) and 307,264 B (reference, fused_bias_relu) before,
+  249,920 B after; gelu_tanh 290,880 B (fused_linear) and 307,264 B
+  (reference) before, 266,304 B after.
+- **Evidence:** `tests/gelu_ffn_torch_check.py`, `tests/gelu_ffn_test.cpp`,
+  `tests/relu_regression.sh`. The runs are on the external SSD under
+  `ffn_single/`:
+  - `base_relu/`, `base_gelu/`: harness at the baseline;
+    `s2_relu/`, `s2_gelu/`: harness with FeedForward.
+  - `s7_relu/`, `s7_gelu/`: harness without `ffn.aT` / `ffn.xT`.
+  - `mem_before/`, `mem_final/`: the temp-arena measurement.
+  - `s5_torch.txt`: the PyTorch comparison.
+- **Reproduce:**
+
+  ```bash
+  cmake -S . -B build -DLITNICELM_TORCH_PYTHON=<python with numpy and torch>
+  cmake --build build -j
+  ctest --test-dir build -R 'gelu_ffn|relu_regression' --output-on-failure
+  ```

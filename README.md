@@ -231,7 +231,8 @@ Configs live under `conf/`. The main sections are:
 - `tokenizer`: tokenizer type, training corpus, artifact directory, and
   validation options.
 - `tokenization`: input corpus and output tokenized dataset path.
-- `model`: sequence length, layer count, head count, hidden size, and FFN size.
+- `model`: sequence length, layer count, head count, hidden size, FFN size,
+  and the FFN activation (`model.activation`, below).
 - `training`: optimizer, epoch, batch, stride, checkpoint, and early-stop
   settings.
 - `paths`: checkpoint and journal output paths.
@@ -240,6 +241,47 @@ Configs live under `conf/`. The main sections are:
 
 You can override selected config values from the CLI, and environment overrides
 are applied when `ENV_PREFIX` is set.
+
+### FFN activation
+
+```yaml
+model:
+  activation: "gelu_tanh"   # relu (default) | gelu_tanh
+```
+
+`model.activation` is the only FFN choice: every model uses the same FFN,
+`out = act(x W1 + b1) W2 + b2`, built from the backend's linear ops. Where the
+backend has them (cuBLASLt on CUDA), the biases and the activation run in the
+GEMM epilogues; elsewhere, and where cuBLASLt has no algorithm, as a GEMM plus
+one elementwise kernel. `model_algo.ffn` is deprecated: it still parses, so
+existing configs load, but it is ignored with a one-time warning, and the
+presets no longer set it. `training.diagnostics.bk_ffn_da` is deprecated the
+same way (it no longer produces output; `bk_ffn_dh` checks the gradient
+before W1).
+
+`gelu_tanh` is GELU in tanh form, `0.5 x (1 + tanh(sqrt(2/pi) (x + 0.044715 x^3)))`,
+which is what GPT-2 uses (Hugging Face `gelu_new`). GELU and its derivative are
+computed in FP32 under both precisions.
+
+The checkpoint records the activation. A `gelu_tanh` model is saved as checkpoint
+format version 8. It has the same layout as version 7, and the version bump
+means older binaries refuse the file instead of running it as ReLU. A checkpoint
+only loads under a config with the same activation. `export` writes
+`activation_function` (`relu` or `gelu_new`) into `config.json`.
+
+**Memory.** Per layer the FFN computes in two temp slices of `B * S * d_ff`
+activations during training: `ffn.h` and `ffn.da` (the gradient before W1;
+there is no separate `ffn.dh`). ReLU's derivative needs only the sign of the
+pre-activation, which the post-activation keeps, so ReLU stores just the
+activation in `ffn.h`. GELU's derivative needs the pre-activation
+`h = x W1 + b1` itself, so GELU also keeps the activation `a = gelu(h)` in
+`ffn.a`: one more slice per layer (4 bytes per element under fp32, 2 under
+bf16_mixed). For example, at batch 8 x 1024 tokens with `d_ff` 3072 in
+bf16_mixed that is 48 MiB per layer, or 576 MiB for 12 layers. Inference keeps
+only `ffn.h`, for either activation. Recorded 2026-12-02 (2 layers, 64 tokens,
+`d_ff` 64, bf16_mixed): temp arena 249,920 B with relu and 266,304 B with
+`gelu_tanh`, down from 274,496 B and 290,880 B with the former `fused_linear`
+FFN and 307,264 B with the former reference FFN (claims register C23).
 
 ## Corpora And Data Policy
 

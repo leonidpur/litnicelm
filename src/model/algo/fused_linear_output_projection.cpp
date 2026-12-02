@@ -13,7 +13,7 @@ void FusedLinearOutputProjection::set_diagnostics(TrainingDiagnosticsController 
 }
 
 void FusedLinearOutputProjection::forward(const TensorView &context, TensorView &out) {
-  ops_.linear_forward(context, params_.compute_weight, params_.bias, false, out);
+  ops_.linear_forward(context, params_.compute_weight, params_.bias, Epilogue::None, out);
   cache_context_ = context;
 }
 

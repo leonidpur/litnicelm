@@ -16,4 +16,11 @@ inline constexpr EventDef kCudnnPlanChosen{"cuda_cublas_plugin.cudnn_plan_chosen
                                            EventType::Info,
                                            "cuda_cublas_plugin: cuDNN"};
 
+// cublaslt_linear.cpp: once per plan (epilogue, types, shape), whether
+// cuBLASLt runs it or every call with that plan falls back to the GEMM and
+// an elementwise kernel.
+inline constexpr EventDef kLtPlan{"cuda_cublas_plugin.cublaslt_plan",
+                                  EventType::Info,
+                                  "cuda_cublas_plugin: cuBLASLt"};
+
 } // namespace cuda_cublas_plugin_events

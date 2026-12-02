@@ -13,7 +13,7 @@ void FusedLinearQkvProjection::set_diagnostics(TrainingDiagnosticsController *di
 }
 
 void FusedLinearQkvProjection::forward(const TensorView &x, TensorView &qkv) {
-  ops_.linear_forward(x, params_.compute_weight, params_.bias, false, qkv);
+  ops_.linear_forward(x, params_.compute_weight, params_.bias, Epilogue::None, qkv);
   cache_x_ = x;
 }
 
