@@ -39,7 +39,6 @@ model:
 
 model_algo:
   attention: "unfused"
-  ffn: "reference"
 
 training:
   learning_rate: 0.002

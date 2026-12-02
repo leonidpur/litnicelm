@@ -19,9 +19,6 @@ std::string render_variant_catalog() {
     }
     out << "\n";
   }
-  for (const std::string &name : ModelAlgoConfig::ffn_names()) {
-    out << "ffn " << name << "\n";
-  }
   for (const std::string &name : ModelAlgoConfig::position_encoding_names()) {
     out << "position_encoding " << name << "\n";
   }
@@ -44,7 +41,6 @@ std::string render_variant_catalog() {
         ModelAlgoConfig::attention_name(ModelAlgoConfig::attention_of(composition.core));
     out << "preset " << name << " attention=" << attention
         << " projections=" << ModelAlgoConfig::projection_name(composition.projections)
-        << " ffn=" << ModelAlgoConfig::ffn_name(composition.ffn)
         << " output_head="
         << ModelAlgoConfig::output_head_name(composition.output_head);
     const std::string precision = ModelAlgoConfig::attention_precision(attention);

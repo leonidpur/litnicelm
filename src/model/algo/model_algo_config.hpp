@@ -16,13 +16,6 @@ enum class AttentionImplKind {
   CudnnFlash,
 };
 
-enum class FFNImplKind {
-  Reference,
-  FusedBiasRelu,
-  InplaceFusedBiasRelu,
-  FusedLinear,
-};
-
 // The variant in both attention projection slots (QKV and output).
 enum class ProjectionKind {
   Gemm,         // GEMM, then the bias as its own op
@@ -59,7 +52,6 @@ enum class ModelRole {
 
 struct ModelAlgoConfig {
   AttentionImplKind attention_impl = AttentionImplKind::Unfused;
-  FFNImplKind ffn_impl = FFNImplKind::Reference;
   PositionEncodingKind position_encoding = PositionEncodingKind::Learned;
   ProjectionKind projections = ProjectionKind::Gemm;
   OutputHeadKind output_head = OutputHeadKind::Unfused;
@@ -67,11 +59,10 @@ struct ModelAlgoConfig {
   // Wrap attention in GuardedSelfAttention (model_algo.debug_guards).
   bool debug_guards = false;
 
-  // model_algo.preset, when set, chooses attention, projections, FFN and
-  // output head; it then requires model_algo.attention,
-  // model_algo.projections, model_algo.ffn and model_algo.output_head at
-  // their defaults. model.activation gelu_tanh needs an FFN that has it
-  // (reference or fused_linear, so also the presets).
+  // model_algo.preset, when set, chooses attention, projections and output
+  // head; it then requires model_algo.attention, model_algo.projections and
+  // model_algo.output_head at their defaults. The FFN has no variants: its
+  // activation is model.activation.
   static ModelAlgoConfig from_config(const Config &cfg);
 
   // The config names, in listing order; parsing accepts exactly these.
@@ -81,12 +72,10 @@ struct ModelAlgoConfig {
   // The precision an attention name is restricted to ("bf16_mixed"), or ""
   // when it runs in every precision.
   static std::string attention_precision(const std::string &name);
-  static const std::vector<std::string> &ffn_names();
   static const std::vector<std::string> &position_encoding_names();
   static const std::vector<std::string> &projection_names();
   static const std::vector<std::string> &output_head_names();
   static const std::string &attention_name(AttentionImplKind kind);
-  static const std::string &ffn_name(FFNImplKind kind);
   static const std::vector<std::string> &activation_names();
   static const std::string &activation_name(ActivationKind kind);
   static const std::string &projection_name(ProjectionKind kind);

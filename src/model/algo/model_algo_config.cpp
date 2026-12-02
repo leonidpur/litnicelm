@@ -23,16 +23,6 @@ const NameTable<AttentionImplKind> &attention_table() {
   return table;
 }
 
-const NameTable<FFNImplKind> &ffn_table() {
-  static const NameTable<FFNImplKind> table{
-      {"reference", FFNImplKind::Reference},
-      {"fused_bias_relu", FFNImplKind::FusedBiasRelu},
-      {"inplace_fused_bias_relu", FFNImplKind::InplaceFusedBiasRelu},
-      {"fused_linear", FFNImplKind::FusedLinear},
-  };
-  return table;
-}
-
 const NameTable<ProjectionKind> &projection_table() {
   static const NameTable<ProjectionKind> table{
       {"gemm", ProjectionKind::Gemm},
@@ -109,29 +99,8 @@ AttentionImplKind ModelAlgoConfig::attention_of(AttentionCoreKind core) {
   throw std::runtime_error("ModelAlgoConfig: unknown attention core");
 }
 
-namespace {
-
-// The ReLU-only FFNs (fused_bias_relu, inplace_fused_bias_relu) reject
-// other activations.
-void check_ffn_activation(const ModelAlgoConfig &algo) {
-  if (algo.activation == ActivationKind::Relu ||
-      algo.ffn_impl == FFNImplKind::Reference ||
-      algo.ffn_impl == FFNImplKind::FusedLinear) {
-    return;
-  }
-  throw std::runtime_error(
-      "ModelAlgoConfig: model_algo.ffn " + ModelAlgoConfig::ffn_name(algo.ffn_impl) +
-      " supports only model.activation relu, not " +
-      ModelAlgoConfig::activation_name(algo.activation) +
-      "; use model_algo.ffn fused_linear or reference");
-}
-
-} // namespace
-
 ModelAlgoConfig ModelAlgoConfig::from_config(const Config &cfg) {
-  ModelAlgoConfig out = parse_kinds(cfg);
-  check_ffn_activation(out);
-  return out;
+  return parse_kinds(cfg);
 }
 
 ModelAlgoConfig ModelAlgoConfig::parse_kinds(const Config &cfg) {
@@ -145,7 +114,6 @@ ModelAlgoConfig ModelAlgoConfig::parse_kinds(const Config &cfg) {
   if (cfg.model_algo.preset.empty()) {
     out.attention_impl = parse(attention_table(), cfg.model_algo.attention,
                                "model_algo.attention");
-    out.ffn_impl = parse(ffn_table(), cfg.model_algo.ffn, "model_algo.ffn");
     out.projections = parse(projection_table(), cfg.model_algo.projections,
                             "model_algo.projections");
     out.output_head = parse(output_head_table(), cfg.model_algo.output_head,
@@ -154,22 +122,19 @@ ModelAlgoConfig ModelAlgoConfig::parse_kinds(const Config &cfg) {
   }
   const ModelAlgoRuntimeConfig defaults;
   if (cfg.model_algo.attention != defaults.attention ||
-      cfg.model_algo.ffn != defaults.ffn ||
       cfg.model_algo.projections != defaults.projections ||
       cfg.model_algo.output_head != defaults.output_head) {
     throw std::runtime_error(
         "ModelAlgoConfig: model_algo.preset " + cfg.model_algo.preset +
-        " chooses attention, projections, ffn and output_head; remove"
+        " chooses attention, projections and output_head; remove"
         " model_algo.attention (" +
         cfg.model_algo.attention + "), model_algo.projections (" +
-        cfg.model_algo.projections + "), model_algo.ffn (" +
-        cfg.model_algo.ffn + ") and model_algo.output_head (" +
+        cfg.model_algo.projections + ") and model_algo.output_head (" +
         cfg.model_algo.output_head + ")");
   }
   const LayerComposition composition =
       LayerComposition::preset(cfg.model_algo.preset);
   out.attention_impl = attention_of(composition.core);
-  out.ffn_impl = composition.ffn;
   out.projections = composition.projections;
   out.output_head = composition.output_head;
   return out;
@@ -188,11 +153,6 @@ std::string ModelAlgoConfig::attention_precision(const std::string &name) {
   return name == "cudnn_flash" ? "bf16_mixed" : "";
 }
 
-const std::vector<std::string> &ModelAlgoConfig::ffn_names() {
-  static const std::vector<std::string> names = names_of(ffn_table());
-  return names;
-}
-
 const std::vector<std::string> &ModelAlgoConfig::position_encoding_names() {
   static const std::vector<std::string> names =
       names_of(position_encoding_table());
@@ -201,10 +161,6 @@ const std::vector<std::string> &ModelAlgoConfig::position_encoding_names() {
 
 const std::string &ModelAlgoConfig::attention_name(AttentionImplKind kind) {
   return name_of(attention_table(), kind);
-}
-
-const std::string &ModelAlgoConfig::ffn_name(FFNImplKind kind) {
-  return name_of(ffn_table(), kind);
 }
 
 const std::vector<std::string> &ModelAlgoConfig::activation_names() {

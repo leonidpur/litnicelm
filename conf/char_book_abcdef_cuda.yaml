@@ -59,7 +59,6 @@ model:
 
 model_algo:
   attention: "fused_inplace"
-  ffn: "inplace_fused_bias_relu"
 
 training:
   learning_rate: 0.002

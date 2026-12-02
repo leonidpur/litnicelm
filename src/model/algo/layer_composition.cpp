@@ -10,18 +10,16 @@ LayerComposition LayerComposition::preset(const std::string &name) {
   if (name == "unfused") {
     return LayerComposition{ProjectionKind::Gemm,
                             AttentionCoreKind::Unfused,
-                            FFNImplKind::Reference, OutputHeadKind::Unfused};
+                            OutputHeadKind::Unfused};
   }
   if (name == "portable_fused") {
     return LayerComposition{ProjectionKind::FusedLinear,
                             AttentionCoreKind::FusedInplace,
-                            FFNImplKind::FusedLinear,
                             OutputHeadKind::Unfused};
   }
   if (name == "max_fused") {
     return LayerComposition{ProjectionKind::FusedLinear,
                             AttentionCoreKind::CudnnFlash,
-                            FFNImplKind::FusedLinear,
                             OutputHeadKind::Unfused};
   }
   throw std::runtime_error("LayerComposition: unknown preset " + name +

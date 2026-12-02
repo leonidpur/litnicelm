@@ -218,9 +218,8 @@ private:
   std::unique_ptr<IFFN> ffn_;
 };
 
-ModelAlgoConfig algo_config(FFNImplKind ffn, ActivationKind activation) {
+ModelAlgoConfig algo_config(ActivationKind activation) {
   ModelAlgoConfig c;
-  c.ffn_impl = ffn;
   c.activation = activation;
   return c;
 }
@@ -311,8 +310,8 @@ std::vector<float> run_inference(const Config &cfg, DeviceBackend &backend,
 // Fused class vs reference, training and inference, on one backend view.
 void compare_ffns(const Config &cfg, DeviceBackend &backend,
                   const std::string &label, bool bf16) {
-  const ModelAlgoConfig fused = algo_config(FFNImplKind::FusedLinear, ActivationKind::GeluTanh);
-  const ModelAlgoConfig reference = algo_config(FFNImplKind::Reference, ActivationKind::GeluTanh);
+  const ModelAlgoConfig fused = algo_config(ActivationKind::GeluTanh);
+  const ModelAlgoConfig reference = algo_config(ActivationKind::GeluTanh);
   for (const ModelRole role : {ModelRole::Training, ModelRole::Inference}) {
     Rig rig(cfg, backend, fused, role);
     expect(dynamic_cast<FeedForward *>(&rig.ffn()) != nullptr,
@@ -376,11 +375,11 @@ std::string join(const std::set<std::string> &names) {
   return out;
 }
 
-void check_arena(const Config &cfg, DeviceBackend &backend, FFNImplKind ffn,
+void check_arena(const Config &cfg, DeviceBackend &backend,
                  ActivationKind activation, const std::string &label,
                  const std::set<std::string> &want_training,
                  const std::set<std::string> &want_inference) {
-  const ModelAlgoConfig algo_cfg = algo_config(ffn, activation);
+  const ModelAlgoConfig algo_cfg = algo_config(activation);
   Rig training(cfg, backend, algo_cfg, ModelRole::Training);
   const std::set<std::string> training_slices = ffn_slices(training.temp_layout());
   expect(training_slices == want_training,
@@ -471,7 +470,7 @@ int run_io(Config cfg, DeviceBackend &backend, const std::string &dir,
   in.b2 = read_f32(dir + "/b2", static_cast<uint64_t>(D));
   in.dout = read_f32(dir + "/dout", rows * D);
   const FfnResult r = run_training(
-      cfg, backend, algo_config(FFNImplKind::FusedLinear, ActivationKind::GeluTanh), in);
+      cfg, backend, algo_config(ActivationKind::GeluTanh), in);
   write_f32(dir + "/out", r.out);
   write_f32(dir + "/dx", r.dx);
   write_f32(dir + "/dw1", r.dw1);
@@ -500,20 +499,8 @@ void check_config(const Config &base, DeviceBackend &backend) {
   expect(config_error(cfg, &algo).empty() && algo.activation == ActivationKind::Relu,
          "config: model.activation defaults to relu");
   cfg.model.activation = "gelu_tanh";
-  for (const std::string ffn : {"reference", "fused_linear"}) {
-    cfg.model_algo.ffn = ffn;
-    expect(config_error(cfg, &algo).empty() && algo.activation == ActivationKind::GeluTanh,
-           "config: gelu_tanh with model_algo.ffn " + ffn + " accepted");
-  }
-  for (const std::string ffn : {"fused_bias_relu", "inplace_fused_bias_relu"}) {
-    cfg.model_algo.ffn = ffn;
-    const std::string error = config_error(cfg);
-    expect(error.find("model_algo.ffn " + ffn +
-                      " supports only model.activation relu, not gelu_tanh") !=
-               std::string::npos,
-           "config: gelu_tanh with model_algo.ffn " + ffn + " rejected (" + error + ")");
-  }
-  cfg.model_algo.ffn = ModelAlgoRuntimeConfig{}.ffn;
+  expect(config_error(cfg, &algo).empty() && algo.activation == ActivationKind::GeluTanh,
+         "config: model.activation gelu_tanh accepted");
   cfg.model.activation = "gelu";
   const std::string unknown = config_error(cfg);
   expect(unknown.find("unsupported model.activation: gelu") != std::string::npos,
@@ -522,12 +509,8 @@ void check_config(const Config &base, DeviceBackend &backend) {
   cfg.model.activation = "gelu_tanh";
   for (const std::string preset : {"unfused", "portable_fused", "max_fused"}) {
     cfg.model_algo.preset = preset;
-    const FFNImplKind want =
-        preset == "unfused" ? FFNImplKind::Reference : FFNImplKind::FusedLinear;
-    expect(config_error(cfg, &algo).empty() && algo.ffn_impl == want &&
-               algo.activation == ActivationKind::GeluTanh,
-           "config: preset " + preset + " + gelu_tanh resolves to " +
-               ModelAlgoConfig::ffn_name(want) + " + GeluTanh");
+    expect(config_error(cfg, &algo).empty() && algo.activation == ActivationKind::GeluTanh,
+           "config: preset " + preset + " + gelu_tanh accepted");
     // Build the preset's model where the backend runs it (max_fused needs
     // cuDNN attention and BF16 activations).
     const bool max_fused = preset == "max_fused";
@@ -593,16 +576,10 @@ int main(int argc, char **argv) {
 
   cfg.precision = Precision::Fp32;
   check_config(cfg, *backend);
-  check_arena(cfg, *backend, FFNImplKind::FusedLinear, ActivationKind::GeluTanh,
-              "fused_linear + gelu_tanh", {"ffn.h", "ffn.a", "ffn.aT", "ffn.da", "ffn.xT"},
-              {"ffn.h"});
-  check_arena(cfg, *backend, FFNImplKind::FusedLinear, ActivationKind::Relu,
-              "fused_linear + relu", {"ffn.h", "ffn.aT", "ffn.da", "ffn.xT"}, {"ffn.h"});
-  check_arena(cfg, *backend, FFNImplKind::Reference, ActivationKind::GeluTanh,
-              "reference + gelu_tanh", {"ffn.h", "ffn.a", "ffn.aT", "ffn.da", "ffn.xT"},
-              {"ffn.h"});
-  check_arena(cfg, *backend, FFNImplKind::Reference, ActivationKind::Relu,
-              "reference + relu", {"ffn.h", "ffn.aT", "ffn.da", "ffn.xT"}, {"ffn.h"});
+  check_arena(cfg, *backend, ActivationKind::GeluTanh, "gelu_tanh",
+              {"ffn.h", "ffn.a", "ffn.aT", "ffn.da", "ffn.xT"}, {"ffn.h"});
+  check_arena(cfg, *backend, ActivationKind::Relu, "relu",
+              {"ffn.h", "ffn.aT", "ffn.da", "ffn.xT"}, {"ffn.h"});
 
   std::cout << (g_failures == 0 ? "All GELU FFN tests passed.\n"
                                 : "GELU FFN tests FAILED.\n");

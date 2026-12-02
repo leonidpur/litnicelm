@@ -26,6 +26,15 @@ using parse_utils::parse_i32_or_throw;
 using parse_utils::parse_u32_or_throw;
 using parse_utils::parse_u64_or_throw;
 
+// A key that still parses but no longer has an effect: warned about once
+// per process.
+void warn_deprecated_once(const std::string &key, const std::string &reason) {
+  static std::unordered_set<std::string> warned;
+  if (warned.insert(key).second) {
+    logger().log(config_events::kDeprecatedKey, key + ": " + reason);
+  }
+}
+
 std::string parse_escaped_string(const std::string &v) {
   std::string out;
   out.reserve(v.size());
@@ -260,7 +269,8 @@ bool map_model_algo_fields(const std::string &key, const std::string &value,
     return true;
   }
   if (key == "model_algo.ffn") {
-    cfg.model_algo.ffn = value;
+    warn_deprecated_once(key, "ignored; the FFN is chosen by model.activation "
+                              "(relu | gelu_tanh)");
     return true;
   }
   if (key == "model_algo.position_encoding") {
@@ -625,7 +635,9 @@ bool map_training_fields(const std::string &key, const std::string &value, Confi
     return true;
   }
   if (key == "training.diagnostics.bk_ffn_da") {
-    cfg.training.diagnostics.bk_ffn_da = parse_bool_or_throw(value, key);
+    parse_bool_or_throw(value, key);
+    warn_deprecated_once(key, "no longer produces output; the FFN has no "
+                              "separate da (bk_ffn_dh checks dh)");
     return true;
   }
   if (key == "training.diagnostics.bk_ffn_dh") {

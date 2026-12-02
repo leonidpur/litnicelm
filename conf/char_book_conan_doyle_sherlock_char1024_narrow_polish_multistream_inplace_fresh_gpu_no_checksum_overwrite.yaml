@@ -39,7 +39,6 @@ model:
 
 model_algo:
   attention: "fused_inplace_multistream"
-  ffn: "inplace_fused_bias_relu"
 
 training:
   learning_rate: 0.000015
@@ -90,7 +89,6 @@ training:
     bk_layer_dx: false
     bk_ffn_dW2: false
     bk_ffn_db2: false
-    bk_ffn_da: false
     bk_ffn_dh: false
     bk_ffn_dW1: false
     bk_ffn_db1: false

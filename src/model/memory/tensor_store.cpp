@@ -1042,8 +1042,8 @@ TensorView TensorStore::TempTensorSubStore::temp_ffn_a(int layer, int64_t rows) 
   const TensorView &t = layer_temp_views_[static_cast<size_t>(layer)].ffn_a;
   checker().check(CheckKind::Capability, t.data() != nullptr,
                   "TensorStore temp_ffn_a", [&] {
-                    return "not allocated for model_algo.ffn=" +
-                           cfg_.model_algo.ffn;
+                    return "not allocated for model.activation=" +
+                           cfg_.model.activation + " (ffn.a: gelu_tanh, training)";
                   });
   return prefix_storage(TensorView(t.device(), t.dtype(), t.data(),
                                    Shape{static_cast<int64_t>(
@@ -1061,8 +1061,8 @@ TensorView TensorStore::TempTensorSubStore::temp_ffn_a(int layer, int64_t batch_
                   layer_temp_views_[static_cast<size_t>(layer)]
                           .ffn_a.data() != nullptr,
                   "TensorStore temp_ffn_a", [&] {
-                    return "not allocated for model_algo.ffn=" +
-                           cfg_.model_algo.ffn;
+                    return "not allocated for model.activation=" +
+                           cfg_.model.activation + " (ffn.a: gelu_tanh, training)";
                   });
   return prefix_batch_seq(layer_temp_views_[static_cast<size_t>(layer)].ffn_a,
                           batch_size, seq_len, "temp_ffn_a",

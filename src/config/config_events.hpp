@@ -16,5 +16,9 @@ inline constexpr EventDef kEnvOverride{
     "config.env_override",
     EventType::Info,
     "  -> ENV Override:"};
+inline constexpr EventDef kDeprecatedKey{
+    "config.deprecated_key",
+    EventType::Warning,
+    "Config warning: deprecated key"};
 
 } // namespace config_events
