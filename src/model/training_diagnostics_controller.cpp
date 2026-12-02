@@ -222,14 +222,6 @@ void TrainingDiagnosticsController::bk_ffn_db2(
   check_finite(ops_, db2, "bk.ffn" + std::to_string(layer) + ".db2");
 }
 
-void TrainingDiagnosticsController::bk_ffn_da(
-    int layer, const TensorView &da) const {
-  if (!cfg_.training.diagnostics.bk_ffn_da) {
-    return;
-  }
-  check_finite(ops_, da, "bk.ffn" + std::to_string(layer) + ".da");
-}
-
 void TrainingDiagnosticsController::bk_ffn_dh(
     int layer, const TensorView &dh) const {
   if (!cfg_.training.diagnostics.bk_ffn_dh) {

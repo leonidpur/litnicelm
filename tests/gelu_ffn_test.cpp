@@ -400,9 +400,6 @@ void check_arena(const Config &cfg, DeviceBackend &backend, FFNImplKind ffn,
   if (want_training.count("ffn.a") != 0) {
     views_ok = views_ok && at_slice(store.temp_ffn_a(0, B, S), "ffn.a");
   }
-  if (want_training.count("ffn.dh") != 0) {
-    views_ok = views_ok && at_slice(store.temp_ffn_dh(0, B, S), "ffn.dh");
-  }
   expect(views_ok, label + ": TensorStore FFN views at the layout's offsets");
 
   // Report: the tensor-store table lists the same FFN slices.

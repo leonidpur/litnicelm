@@ -94,8 +94,6 @@ public:
   TensorView temp_ffn_aT(int layer, int64_t rows) const;
   TensorView temp_ffn_da(int layer, int64_t rows) const;
   TensorView temp_ffn_da(int layer, int64_t batch_size, int64_t seq_len) const;
-  TensorView temp_ffn_dh(int layer, int64_t rows) const;
-  TensorView temp_ffn_dh(int layer, int64_t batch_size, int64_t seq_len) const;
   TensorView temp_ffn_xT(int layer, int64_t rows) const;
 
 protected:
@@ -1099,38 +1097,6 @@ TensorView TensorStore::TempTensorSubStore::temp_ffn_da(int layer, int64_t batch
   return t;
 }
 
-TensorView TensorStore::TempTensorSubStore::temp_ffn_dh(int layer, int64_t rows) const {
-  check_layer(layer);
-  const TensorView &t = layer_temp_views_[static_cast<size_t>(layer)].ffn_dh;
-  checker().check(CheckKind::Capability, t.data() != nullptr,
-                  "TensorStore temp_ffn_dh", [&] {
-                    return "not allocated for model_algo.ffn=" +
-                           cfg_.model_algo.ffn;
-                  });
-  return prefix_storage(TensorView(t.device(), t.dtype(), t.data(),
-                                   Shape{static_cast<int64_t>(
-                                             t.numel() /
-                                             static_cast<uint64_t>(
-                                                 cfg_.model.d_ff)),
-                                         static_cast<int64_t>(cfg_.model.d_ff)}),
-                      {rows, static_cast<int64_t>(cfg_.model.d_ff)});
-}
-
-TensorView TensorStore::TempTensorSubStore::temp_ffn_dh(int layer, int64_t batch_size,
-                                      int64_t seq_len) const {
-  check_layer(layer);
-  const TensorView &t = layer_temp_views_[static_cast<size_t>(layer)].ffn_dh;
-  checker().check(CheckKind::Capability, t.data() != nullptr,
-                  "TensorStore temp_ffn_dh", [&] {
-                    return "not allocated for model_algo.ffn=" +
-                           cfg_.model_algo.ffn;
-                  });
-  checker().check_bsd(t, batch_size, seq_len,
-                      static_cast<int64_t>(cfg_.model.d_ff),
-                      "TensorStore temp_ffn_dh");
-  return t;
-}
-
 TensorView TensorStore::TempTensorSubStore::temp_ffn_xT(int layer, int64_t rows) const {
   check_layer(layer);
   return prefix_storage(layer_temp_views_[static_cast<size_t>(layer)].ffn_xT,
@@ -1302,13 +1268,6 @@ TensorView TensorStore::temp_ffn_da(int layer, int64_t rows) const {
 TensorView TensorStore::temp_ffn_da(int layer, int64_t batch_size,
                                       int64_t seq_len) const {
   return temp_tensor_substore_->temp_ffn_da(layer, batch_size, seq_len);
-}
-TensorView TensorStore::temp_ffn_dh(int layer, int64_t rows) const {
-  return temp_tensor_substore_->temp_ffn_dh(layer, rows);
-}
-TensorView TensorStore::temp_ffn_dh(int layer, int64_t batch_size,
-                                      int64_t seq_len) const {
-  return temp_tensor_substore_->temp_ffn_dh(layer, batch_size, seq_len);
 }
 TensorView TensorStore::temp_ffn_xT(int layer, int64_t rows) const {
   return temp_tensor_substore_->temp_ffn_xT(layer, rows);

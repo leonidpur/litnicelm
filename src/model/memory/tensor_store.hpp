@@ -72,7 +72,6 @@ public:
 
     TensorView ffn_aT;
     TensorView ffn_da;
-    TensorView ffn_dh;
     TensorView ffn_xT;
   };
 
@@ -214,8 +213,6 @@ public:
   TensorView temp_ffn_aT(int layer, int64_t rows) const;
   TensorView temp_ffn_da(int layer, int64_t rows) const;
   TensorView temp_ffn_da(int layer, int64_t batch_size, int64_t seq_len) const;
-  TensorView temp_ffn_dh(int layer, int64_t rows) const;
-  TensorView temp_ffn_dh(int layer, int64_t batch_size, int64_t seq_len) const;
   TensorView temp_ffn_xT(int layer, int64_t rows) const;
 
   void initialize_parameters_deterministic(DeviceBackend &device_backend) const;
