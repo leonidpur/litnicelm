@@ -86,6 +86,66 @@ open: training and validation logits (deliberately not changed).
   (GEMM, then bias + ReLU as one kernel). vs_bench no longer sets the FFN, so
   re-running those rows now uses `FeedForward` (cuBLASLt epilogues on CUDA).
   Re-run, or note the commit the rows belong to.
+- **FP32 ReLU training 0.9% slower than the old `inplace_fused_bias_relu`.**
+  Measured after the consolidation (RTX 4070 Laptop, SM clock locked at
+  1500 MHz, CUDA 12.2, driver 580.95.05; 6 layers, d_model 384, d_ff 1536,
+  seq 1024, batch 1, attention `fused_inplace`; steady-state ms per optimizer
+  step after 50 warm-up steps, median of 3 interleaved runs):
+
+  | precision, activation | old variant | old ms/step | `FeedForward` |
+  |---|---|---|---|
+  | fp32, ReLU | `inplace_fused_bias_relu` | 25.07 | 25.29 (+0.9%) |
+  | fp32, ReLU | `fused_bias_relu` | 25.12 | |
+  | fp32, ReLU | `fused_linear` | 25.26 | |
+  | fp32, ReLU | `reference` | 25.32 | |
+  | bf16_mixed, ReLU | `inplace_fused_bias_relu` | 14.84 | 14.43 (−2.8%) |
+  | bf16_mixed, ReLU | `fused_linear` | 14.43 | |
+  | fp32 / bf16_mixed, GELU | `fused_linear` (GELU) | 25.44 / 14.62 | 25.43 / 14.63 |
+
+  Losses are identical, and so is inference (prefill and decode use prefix
+  views, which take GEMM + kernel; see "cuBLASLt skipped for prefix views").
+  Only fp32 ReLU training lost; `FeedForward` matches the old `fused_linear`,
+  which had the same op sequence. Cause and fix: "cuBLASLt plan selection"
+  below.
+
+  Reproduce (evidence in `$LITNICELM_WORK_ROOT/perf_ffn/`; baseline is
+  `f504271` built in `perf_ffn/base_build`, current is `build-ffn`):
+  `sudo nvidia-smi -lgc 1500,1500; perf_ffn/run.sh cuda cublas_plugin
+  "fp32 bf16_mixed" 3; sudo nvidia-smi -rgc` (results in
+  `perf_ffn/cuda/results.tsv`).
+- **cuBLASLt plan selection.** In fp32 the RELU_BIAS forward epilogue is
+  slower than a cuBLAS GEMM followed by the bias + ReLU kernel: 588 vs
+  471 ms per 200 steps in the run above. `CublasLtLinear` asks
+  `cublasLtMatmulAlgoGetHeuristic` for one algorithm
+  (`cublaslt_linear.cpp`, requested count 1) and never times it;
+  `cudnn_attention.cpp` already times its candidate plans on first use and is
+  the pattern to follow.
+
+  Profile (`logging.profile_backend_ops`, 200 steps after 50 skipped; fp32,
+  ReLU; the six layers' FFN ops only, attention projections subtracted by
+  call count; config `perf_ffn/prof/*.yaml`):
+  - Forward: cuBLASLt `linear_forward` (RELU_BIAS for W1, BIAS for W2) takes
+    587.6 ms, against 470.5 ms for the old cuBLAS GEMMs (407.0) plus
+    `add_bias_relu_rowwise_inplace` (52.7) and `add_bias_rowwise` (10.8):
+    +117 ms, about +0.59 ms per step.
+  - Backward: `linear_backward_params_accumulate` (BGRADA, dW and db in one
+    GEMM) takes 395.6 ms, against 484.0 ms for the old
+    `gemm_ranked_reduce_lhs_t_accumulate` (379.6) plus `row_sum` (104.4):
+    −88 ms, about −0.44 ms per step.
+  - The input-gradient GEMMs and `relu_backward_inplace` are unchanged.
+  Net about +0.15 ms per step in the profiled run (+0.22 ms untimed). In
+  bf16 the forward epilogues have no algorithm and fall back to GEMM +
+  kernel (Phase 4 follow-up below), so bf16 keeps the forward and gains the
+  BGRADA backward, which is why it got faster.
+
+  Options:
+  - Time the heuristic's top-k algorithms once per shape (and epilogue,
+    dtype, aux alignment: the existing plan key) when the plan is first
+    built, and cache the fastest.
+  - Fall back to GEMM + kernel for the fp32 ReLU forward when that is
+    faster, keeping the BGRADA backward.
+  Only m=1536/384, n=1024, k=384/1536 were measured; check other shapes
+  before choosing.
 
 ## Phase 4 follow-up: BF16 forward epilogue (2026-11-09)
 
