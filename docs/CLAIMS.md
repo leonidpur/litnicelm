@@ -662,6 +662,9 @@ These entries back the v2 model card on the main branch of
 
 ## C22: GELU (tanh form) FFN activation; ReLU unchanged
 
+- **Note (2026-12-02):** the FFN class names and `model_algo.ffn` variants in
+  this entry are those of its commit; since C23 there is one FFN,
+  `FeedForward`, and `model_algo.ffn` is deprecated.
 - **Claim:** With `model.activation: gelu_tanh`, the FFN computes
   `gelu(x W1 + b1) W2 + b2` with GPT-2's GELU (tanh form, Hugging Face
   `gelu_new`). It works with the reference and `fused_linear` FFNs and every
@@ -715,4 +718,60 @@ These entries back the v2 model card on the main branch of
   cmake -S . -B build -DLITNICELM_TORCH_PYTHON=<python with numpy and torch>
   cmake --build build -j
   ctest --test-dir build -R 'gelu_ffn|backend_ops|relu_regression' --output-on-failure
+  ```
+
+## C23: One FFN (FeedForward) for ReLU and GELU; results unchanged
+
+- **Claim:** Every model uses the same FFN, `FeedForward`,
+  `out = act(x W1 + b1) W2 + b2` with `act` from `model.activation` (relu or
+  gelu_tanh), built only from the backend's linear ops (cuBLASLt epilogues on
+  CUDA where it has an algorithm, GEMM plus elementwise kernels otherwise).
+  `model_algo.ffn` still parses but is ignored.
+  - For a GPT-2-shaped FFN (d_model 768, d_ff 3072, 2 x 64 tokens), one
+    training forward and backward matches the same FFN in PyTorch float64
+    (autograd). The error, as max |difference| / max |PyTorch| over out, dx,
+    dW1, db1, dW2 and db2, is at most, for ReLU: 1.7e-6 (CPU fp32), 4.9e-7
+    (OpenBLAS fp32), 6.9e-7 (CUDA fp32), 5.4e-3 (CUDA bf16_mixed); for GELU:
+    2.2e-6, 6.0e-7, 4.1e-6 and 6.5e-3. For ReLU, the differences in dx, dW1
+    and db1 that elements at the kink (|h| below 1e-5 of max |h| in fp32,
+    1e-3 in bf16_mixed) can cause are excluded first.
+  - Against the build before this change (commit f504271), CPU and OpenBLAS
+    training is byte for byte the same, losses and final checkpoints, for
+    every former FFN variant (reference, fused_bias_relu,
+    inplace_fused_bias_relu, fused_linear) and preset with ReLU, and for
+    every combination that ran at the baseline with GELU (fused_bias_relu
+    and inplace_fused_bias_relu rejected GELU there; they now train to the
+    same checkpoint as the others). On CUDA the
+    forward records of the public configs are identical; CUDA training
+    losses stay within the baseline's own run-to-run spread (about 0.005).
+  - Training temp memory per layer: two FFN slices of `B * S * d_ff`
+    (`ffn.h`, `ffn.da`), plus `ffn.a` with GELU. The former reference and
+    fused_bias_relu FFNs also kept `ffn.a` and `ffn.dh` (and `ffn.a` at
+    inference). Inference keeps only `ffn.h`.
+- **Conditions:** Source at the commit being described. Recorded 2026-12-02
+  on x86_64 with GCC 14.2.0 (Release), an RTX 4070 Laptop GPU and cuBLASLt
+  12.2.5.6, with PyTorch 2.15.0+cpu.
+- **Verification basis:** ctest `gelu_ffn_torch` (PyTorch, ReLU and GELU),
+  `gelu_ffn_*` (fused against forced fallback per activation and precision,
+  config including the deprecated keys, temp-arena layout, allocation and
+  report) and `relu_regression`. The regression harness
+  (`gelu_baseline/ffn_regress.sh`, 23 cases per activation) was run on the
+  baseline and on the new build. Temp arena of 2 layers, 64 tokens, `d_ff`
+  64, bf16_mixed, before and after: relu 274,496 B (fused_linear,
+  inplace_fused_bias_relu) and 307,264 B (reference, fused_bias_relu) before,
+  274,496 B after; gelu_tanh 290,880 B (fused_linear) and 307,264 B
+  (reference) before, 290,880 B after.
+- **Evidence:** `tests/gelu_ffn_torch_check.py`, `tests/gelu_ffn_test.cpp`,
+  `tests/relu_regression.sh`. The runs are on the external SSD under
+  `ffn_single/`:
+  - `base_relu/`, `base_gelu/`: harness at the baseline;
+    `s2_relu/`, `s2_gelu/`: harness with FeedForward.
+  - `mem_before/`, `mem_after/`: the temp-arena measurement.
+  - `s5_torch.txt`: the PyTorch comparison.
+- **Reproduce:**
+
+  ```bash
+  cmake -S . -B build -DLITNICELM_TORCH_PYTHON=<python with numpy and torch>
+  cmake --build build -j
+  ctest --test-dir build -R 'gelu_ffn|relu_regression' --output-on-failure
   ```

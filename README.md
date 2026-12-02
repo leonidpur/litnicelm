@@ -249,15 +249,19 @@ model:
   activation: "gelu_tanh"   # relu (default) | gelu_tanh
 ```
 
+`model.activation` is the only FFN choice: every model uses the same FFN,
+`out = act(x W1 + b1) W2 + b2`, built from the backend's linear ops. Where the
+backend has them (cuBLASLt on CUDA), the biases and the activation run in the
+GEMM epilogues; elsewhere, and where cuBLASLt has no algorithm, as a GEMM plus
+one elementwise kernel. `model_algo.ffn` is deprecated: it still parses, so
+existing configs load, but it is ignored with a one-time warning, and the
+presets no longer set it. `training.diagnostics.bk_ffn_da` is deprecated the
+same way (it no longer produces output; `bk_ffn_dh` checks the gradient
+before W1).
+
 `gelu_tanh` is GELU in tanh form, `0.5 x (1 + tanh(sqrt(2/pi) (x + 0.044715 x^3)))`,
 which is what GPT-2 uses (Hugging Face `gelu_new`). GELU and its derivative are
-computed in FP32 under both precisions. It works with `model_algo.ffn: reference`
-and `fused_linear`, and so with every preset. With `fused_linear` (and the
-`portable_fused` and `max_fused` presets) the bias and GELU run in the GEMM
-epilogues where the backend has them (cuBLASLt on CUDA), and as a GEMM plus one
-elementwise kernel elsewhere. `fused_bias_relu` and `inplace_fused_bias_relu`
-only support ReLU, and the config is rejected if you combine them with
-`gelu_tanh`.
+computed in FP32 under both precisions.
 
 The checkpoint records the activation. A `gelu_tanh` model is saved as checkpoint
 format version 8. It has the same layout as version 7, and the version bump
@@ -265,17 +269,19 @@ means older binaries refuse the file instead of running it as ReLU. A checkpoint
 only loads under a config with the same activation. `export` writes
 `activation_function` (`relu` or `gelu_new`) into `config.json`.
 
-**Memory.** Backward needs GELU's derivative at the pre-activation `h = x W1 + b1`.
-So during training the fused GELU FFN keeps both `h` (`ffn.h`) and the activation
-`a = gelu(h)` (`ffn.a`) for each layer. The ReLU fused FFN keeps only one of them.
-The cost is one extra temp slice of `B * S * d_ff` activations per layer
-(4 bytes each under fp32, 2 under bf16_mixed). For example, at batch 8 x 1024
-tokens with `d_ff` 3072 in bf16_mixed that is 48 MiB per layer, or 576 MiB for 12
-layers. The reference FFN keeps one slice more than that (`ffn.dh`). Inference
-keeps no extra memory, because the activation is written into `ffn.h`. Recorded
-2026-12-01 (2 layers, 64 tokens, `d_ff` 64, bf16_mixed): temp arena 274,496 B
-with relu, 290,880 B with `gelu_tanh`, 307,264 B with the reference FFN and
-`gelu_tanh` (claims register C22).
+**Memory.** Per layer the FFN computes in two temp slices of `B * S * d_ff`
+activations during training: `ffn.h` and `ffn.da` (the gradient before W1;
+there is no separate `ffn.dh`). ReLU's derivative needs only the sign of the
+pre-activation, which the post-activation keeps, so ReLU stores just the
+activation in `ffn.h`. GELU's derivative needs the pre-activation
+`h = x W1 + b1` itself, so GELU also keeps the activation `a = gelu(h)` in
+`ffn.a`: one more slice per layer (4 bytes per element under fp32, 2 under
+bf16_mixed). For example, at batch 8 x 1024 tokens with `d_ff` 3072 in
+bf16_mixed that is 48 MiB per layer, or 576 MiB for 12 layers. Inference keeps
+only `ffn.h`, for either activation. Recorded 2026-12-02 (2 layers, 64 tokens,
+`d_ff` 64, bf16_mixed): temp arena 274,496 B with relu and 290,880 B with
+`gelu_tanh`; configs that used the reference or `fused_bias_relu` FFN drop
+from 307,264 B to 274,496 B with relu (claims register C23).
 
 ## Corpora And Data Policy
 

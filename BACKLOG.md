@@ -29,9 +29,9 @@ open: training and validation logits (deliberately not changed).
 
 ## GELU FFN follow-ups (2026-12-01)
 
-- **Recompute `a` from `h` in backward.** `FusedLinearGeluFFN` keeps both the
-  pre-activation `h` (`ffn.h`) and `a = gelu(h)` (`ffn.a`) per layer for
-  backward: one more `B * S * d_ff` slice per layer than the ReLU fused FFN.
+- **Recompute `a` from `h` in backward.** `FeedForward` with GELU keeps both
+  the pre-activation `h` (`ffn.h`) and `a = gelu(h)` (`ffn.a`) per layer for
+  backward: one more `B * S * d_ff` slice per layer than with ReLU.
   A variant could drop `ffn.a` and recompute `gelu(h)` into a shared buffer
   before `dW2 = a^T dout`, trading one elementwise pass for that memory.
 - **DGELU_BGRAD for db1.** `db1` is a separate BGRADA GEMM (in
@@ -54,6 +54,37 @@ open: training and validation logits (deliberately not changed).
   cannot be compared there yet.
 - **Activation in run records.** The tracking observer records
   `position_encoding` but not `model.activation`.
+
+## FFN consolidation follow-ups (2026-12-02)
+
+`FeedForward` is the only FFN (`model.activation` chooses ReLU or GELU);
+`model_algo.ffn` is deprecated.
+
+- **Backend switch for fused ops.** With the FFN variants gone, comparing the
+  fused path against GEMM + kernel needs a way to turn the backend's fused
+  ops off: a config or environment switch that masks `fused_ops()` (as
+  `tests/fused_ops_mask_backend.hpp` does in the tests), for benchmarking and
+  debugging.
+- **Rename `Epilogue` to `Activation`, merge with `ActivationKind`.** Ops'
+  `Epilogue {None, Relu, GeluTanh}` and the config's `ActivationKind {Relu,
+  GeluTanh}` describe the same choice; the factory converts one into the
+  other.
+- **Share one `ffn.da` across layers.** `ffn.da` (dh) lives only within one
+  layer's backward, but each layer has its own slice; one shared slice saves
+  `(n_layers - 1) * B * S * d_ff` activations.
+- **Consolidate the CUDA plugin on cuBLASLt.** The plugin's linear ops run
+  through cuBLASLt where it has an algorithm and through cuBLAS GEMM plus
+  kernels otherwise; one cuBLASLt path (with the kernels only for what it
+  cannot do) would remove the duplicate code.
+- **Fused ReLU backward.** ReLU's backward is always a GEMM plus the in-place
+  `relu_backward` kernel. cuBLASLt's RELU_AUX_BIAS forward (which writes the
+  ReLU bit mask as aux) with the DRELU backward epilogue would fuse it, as
+  GELU_AUX_BIAS / DGELU do for GELU.
+- **COMPARISON.md fusion ladder.** Its `unfused` and `fused_inplace` rows were
+  recorded with vs_bench's then `model_algo.ffn: inplace_fused_bias_relu`
+  (GEMM, then bias + ReLU as one kernel). vs_bench no longer sets the FFN, so
+  re-running those rows now uses `FeedForward` (cuBLASLt epilogues on CUDA).
+  Re-run, or note the commit the rows belong to.
 
 ## Phase 4 follow-up: BF16 forward epilogue (2026-11-09)
 
