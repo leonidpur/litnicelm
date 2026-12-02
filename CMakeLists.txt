@@ -373,9 +373,10 @@ foreach(plugin litnice_backend_cpu litnice_backend_cublas_plugin)
   endif()
 endforeach()
 
-# The GELU (tanh) FFN: FusedLinearGeluFFN against the reference FFN with
-# GELU (fused and forced-fallback ops, FP32 and BF16 activations, training
-# and inference), and the temp arena's FFN slices per FFN variant.
+# FeedForward, ReLU and GELU (tanh): the backend's fused ops against the
+# forced fallback (FP32 and BF16 activations, training and inference), the
+# config (activation, deprecated keys, presets) and the temp arena's FFN
+# slices per activation.
 add_executable(litnice_gelu_ffn_test tests/gelu_ffn_test.cpp)
 target_include_directories(litnice_gelu_ffn_test PRIVATE
     include
@@ -398,8 +399,8 @@ foreach(plugin litnice_backend_cpu litnice_backend_openblas_plugin
   endif()
 endforeach()
 
-# One GPT-2-shaped GELU FFN (768 x 3072) against PyTorch's
-# gelu(approximate="tanh") in float64, on every plugin; skipped (exit 77)
+# One GPT-2-shaped FFN (768 x 3072), GELU (tanh) and ReLU, forward and
+# backward against PyTorch in float64, on every plugin; skipped (exit 77)
 # when LITNICELM_TORCH_PYTHON cannot import numpy and torch.
 find_program(LITNICELM_TORCH_PYTHON NAMES python3
              DOC "Python with numpy and torch for the gelu_ffn_torch test")

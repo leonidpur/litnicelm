@@ -20,10 +20,13 @@
 #    - CUDA training is not run-to-run deterministic (atomics in the loss,
 #      embedding-gradient and norm kernels), even at the baseline, so on
 #      CUDA the check is the forward pass: that checkpoint loaded under
-#      conf/char_book_abcdef_cuda.yaml (fused_inplace attention,
-#      inplace_fused_bias_relu FFN) in fp32 and bf16_mixed, and under the
-#      portable_fused and max_fused presets: top-5 logits (6 decimals) for
-#      three prompts and 40 greedy characters, identical to the baseline.
+#      conf/char_book_abcdef_cuda.yaml (fused_inplace attention) in fp32 and
+#      bf16_mixed, and under the portable_fused and max_fused presets: top-5
+#      logits (6 decimals) for three prompts and 40 greedy characters,
+#      identical to the baseline. (The baseline's CUDA config used the
+#      inplace_fused_bias_relu FFN; FeedForward gives the same values here:
+#      prompts shorter than max_seq_len and decode steps are strided views of
+#      the FFN buffers, which take Ops' GEMM + kernel path, not cuBLASLt.)
 #    The public configs read ${LITNICELM_WORK_ROOT}/synthetic/syntetic1.txt:
 #    it is copied from <corpus root> into a work root under <tmp dir>, which
 #    part B runs in (nothing is written to <corpus root>). The golden values
@@ -256,7 +259,7 @@ part_b() {
     sed 's/^precision: .*//; s/^conf:/precision: bf16_mixed\nconf:/' "$dir/cuda_fp32.yaml" \
       > "$dir/cuda_bf16_mixed.yaml"
     for preset in portable_fused max_fused; do
-      sed -e "s/^  attention: .*/  preset: \"$preset\"/" -e '/^  ffn: /d' \
+      sed -e "s/^  attention: .*/  preset: \"$preset\"/" \
         "$dir/cuda_bf16_mixed.yaml" > "$dir/cuda_$preset.yaml"
     done
     for c in cuda_fp32 cuda_bf16_mixed cuda_portable_fused cuda_max_fused; do

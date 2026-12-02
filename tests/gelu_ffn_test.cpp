@@ -2,39 +2,41 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 // https://github.com/leonidpur/litnicelm
 
-// The GELU (tanh) FFN on one backend plugin:
-//   - FusedLinearGeluFFN (model_algo.ffn fused_linear + gelu_tanh) against
-//     the reference FFN with GELU: forward output, input gradient and all
-//     four parameter gradients, on identical parameters and inputs; in FP32
-//     and, where the backend has the _bf16act variant, BF16 activations;
-//     once on the ops the backend reports (its fused GELU epilogues when it
-//     has kFusedOpLinearGelu) and once with kFusedOpLinear and
-//     kFusedOpLinearGelu masked off (Ops' GEMM + elementwise fallback);
-//   - its inference forward (ModelRole::Inference, output of W1 in ffn.h)
-//     against the reference FFN's inference forward;
-//   - config: model.activation defaults to relu; gelu_tanh is accepted with
-//     the reference and fused_linear FFNs and the presets (which then
-//     resolve to fused_linear + GeluTanh and build FusedLinearGeluFFN),
-//     rejected with fused_bias_relu and inplace_fused_bias_relu, and an
-//     unknown activation is rejected;
-//   - the temp arena: training and inference layouts for fused_linear +
-//     gelu_tanh hold exactly the FFN slices it uses (training ffn.h, ffn.a,
-//     ffn.da, no ffn.dh; inference ffn.h only), TensorStore's views of them
-//     sit at the layout's offsets, and the tensor-store report lists the
-//     same FFN slices as the layout, for this and the other FFN variants.
+// FeedForward (the only FFN; activation from model.activation) on one
+// backend plugin:
+//   - the fused path against the fallback path: FeedForward on the backend
+//     as it reports its ops (cuBLASLt's fused epilogues where it has
+//     kFusedOpLinear / kFusedOpLinearGelu) against FeedForward on the same
+//     backend with both bits masked off (Ops' GEMM + elementwise fallback):
+//     forward output, input gradient and all four parameter gradients, and
+//     the inference forward (max_seq_len tokens, and 13: a strided prefix
+//     of ffn.h); for ReLU and GELU (tanh), in FP32 and, where the backend has
+//     the _bf16act variant, BF16 activations. On a backend without the bits
+//     both sides take the fallback, so they must agree exactly;
+//   - config: model.activation defaults to relu, gelu_tanh is accepted, an
+//     unknown activation is rejected; the deprecated keys model_algo.ffn
+//     (every former variant name) and training.diagnostics.bk_ffn_da still
+//     load; every preset builds FeedForward;
+//   - the temp arena: training and inference layouts hold exactly the FFN
+//     slices FeedForward uses (training ffn.h, ffn.da and, for GELU, ffn.a;
+//     inference ffn.h only), TensorStore's views of them sit at the
+//     layout's offsets, and the tensor-store report lists the same slices.
+// The FFN's wiring against an independent implementation is
+// tests/gelu_ffn_torch_check.py (PyTorch), through --io.
 //
 // Usage: litnice_gelu_ffn_test <config.yaml> <backend plugin .so>
 //        litnice_gelu_ffn_test <config.yaml> <backend plugin .so> --io <dir>
-//                              <fp32|bf16_mixed>
-//   --io runs one FusedLinearGeluFFN training forward and backward on the
-//   inputs in <dir> (shape.txt: B S D F; x, w1, b1, w2, b2, dout as raw
-//   little-endian F32) and writes out, dx, dw1, db1, dw2, db2 there, for
-//   tests/gelu_ffn_torch_check.py; exits 77 when the backend lacks the
-//   precision.
+//                              <fp32|bf16_mixed> [relu|gelu_tanh]
+//   --io runs one FeedForward training forward and backward (default
+//   activation gelu_tanh) on the inputs in <dir> (shape.txt: B S D F; x, w1,
+//   b1, w2, b2, dout as raw little-endian F32) and writes out, dx, dw1, db1,
+//   dw2, db2 there, for tests/gelu_ffn_torch_check.py; exits 77 when the
+//   backend lacks the precision.
 
 #include "backend/backend_plugin_api.hpp"
 #include "backend/device_backend.hpp"
 #include "checkpoint.hpp"
+#include "config_yaml.hpp"
 #include "ffn/feed_forward.hpp"
 #include "fused_ops_mask_backend.hpp"
 #include "memory/compute_weight_sync.hpp"
@@ -54,6 +56,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <cstdint>
 #include <cstring>
@@ -66,6 +69,8 @@
 #include <sstream>
 #include <string>
 #include <vector>
+
+#include <unistd.h>
 
 namespace {
 
@@ -307,26 +312,27 @@ std::vector<float> run_inference(const Config &cfg, DeviceBackend &backend,
   return download(backend, out);
 }
 
-// Fused class vs reference, training and inference, on one backend view.
-void compare_ffns(const Config &cfg, DeviceBackend &backend,
-                  const std::string &label, bool bf16) {
-  const ModelAlgoConfig fused = algo_config(ActivationKind::GeluTanh);
-  const ModelAlgoConfig reference = algo_config(ActivationKind::GeluTanh);
+// FeedForward on the backend's fused ops against FeedForward on the
+// fallback (the same backend with the fused-linear bits masked off),
+// training and inference.
+void compare_paths(const Config &cfg, DeviceBackend &backend,
+                   DeviceBackend &fallback, ActivationKind activation,
+                   const std::string &label, bool bf16) {
+  const ModelAlgoConfig algo = algo_config(activation);
   for (const ModelRole role : {ModelRole::Training, ModelRole::Inference}) {
-    Rig rig(cfg, backend, fused, role);
+    Rig rig(cfg, backend, algo, role);
     expect(dynamic_cast<FeedForward *>(&rig.ffn()) != nullptr,
-           label + ": fused_linear + gelu_tanh builds FeedForward (" +
+           label + ": the factory builds FeedForward (" +
                (role == ModelRole::Training ? "training" : "inference") + ")");
   }
   const Inputs in = make_inputs(
       cfg, static_cast<int64_t>(cfg.training.batch_size * cfg.training.train_seq_len));
-  const FfnResult got = run_training(cfg, backend, fused, in);
-  const FfnResult want = run_training(cfg, backend, reference, in);
-  // FP32: cuBLASLt's GELU and summation order against the reference's ops
+  const FfnResult got = run_training(cfg, backend, algo, in);
+  const FfnResult want = run_training(cfg, fallback, algo, in);
+  // FP32: cuBLASLt's epilogues and summation order against GEMM + kernels
   // (observed 2e-6 of the largest value, RTX 4070). BF16: the fused DGELU
-  // rounds dh once from FP32 where the reference rounds dout W2^T first, so
-  // dh and what follows from it differ by about one BF16 ulp (observed
-  // 1.1e-3 of the largest value).
+  // rounds dh once from FP32 where the fallback rounds dout W2^T first, so
+  // dh and what follows from it differ by about one BF16 ulp.
   const double rel = bf16 ? 1e-2 : 2e-5;
   const double abs_tol = bf16 ? 1e-3 : 1e-5;
   compare(label + ": forward out", got.out, want.out, rel, abs_tol);
@@ -336,14 +342,14 @@ void compare_ffns(const Config &cfg, DeviceBackend &backend,
   compare(label + ": dW2", got.dw2, want.dw2, rel, abs_tol);
   compare(label + ": db2", got.db2, want.db2, rel, abs_tol);
 
-  // The full window (contiguous ffn.h: cuBLASLt's GELU_BIAS where it has
+  // The full window (contiguous ffn.h: cuBLASLt's epilogue where it has
   // one) and a shorter prompt (a strided prefix of ffn.h: the fallback).
   for (const int64_t seq_len : {static_cast<int64_t>(cfg.model.max_seq_len),
                                 int64_t{13}}) {
     compare(label + ": inference forward out, " + std::to_string(seq_len) +
                 " tokens",
-            run_inference(cfg, backend, fused, in, seq_len),
-            run_inference(cfg, backend, reference, in, seq_len), rel, abs_tol);
+            run_inference(cfg, backend, algo, in, seq_len),
+            run_inference(cfg, fallback, algo, in, seq_len), rel, abs_tol);
   }
 }
 
@@ -444,7 +450,7 @@ void write_f32(const std::string &path, const std::vector<float> &v) {
 }
 
 int run_io(Config cfg, DeviceBackend &backend, const std::string &dir,
-           const std::string &precision) {
+           const std::string &precision, const std::string &activation) {
   const bool bf16 = precision == "bf16_mixed";
   if (bf16 && (backend.precision_variants() & kPrecisionVariantBf16Act) == 0) {
     std::cout << "[SKIP] bf16_mixed: backend has no _bf16act variant\n";
@@ -469,8 +475,9 @@ int run_io(Config cfg, DeviceBackend &backend, const std::string &dir,
   in.w2 = read_f32(dir + "/w2", static_cast<uint64_t>(F * D));
   in.b2 = read_f32(dir + "/b2", static_cast<uint64_t>(D));
   in.dout = read_f32(dir + "/dout", rows * D);
+  cfg.model.activation = activation;
   const FfnResult r = run_training(
-      cfg, backend, algo_config(ActivationKind::GeluTanh), in);
+      cfg, backend, ModelAlgoConfig::from_config(cfg), in);
   write_f32(dir + "/out", r.out);
   write_f32(dir + "/dx", r.dx);
   write_f32(dir + "/dw1", r.dw1);
@@ -493,6 +500,46 @@ std::string config_error(const Config &cfg, ModelAlgoConfig *out = nullptr) {
   }
 }
 
+// model_algo.ffn (any former variant, also next to a preset) and
+// training.diagnostics.bk_ffn_da still load from YAML (each with a one-time
+// deprecation warning in the log) and the factory builds FeedForward.
+void check_deprecated_keys(const Config &base, DeviceBackend &backend) {
+  const std::string path = (std::filesystem::temp_directory_path() /
+                            ("litnice_gelu_ffn_test_" + std::to_string(::getpid()) + ".yaml"))
+                               .string();
+  for (const std::string preset : {"", "portable_fused"}) {
+    for (const std::string ffn : {"reference", "fused_bias_relu",
+                                  "inplace_fused_bias_relu", "fused_linear"}) {
+      Config cfg = base;
+      cfg.model_algo.preset = preset;
+      std::string yaml = config_to_yaml(cfg);
+      const std::string algo_key = "model_algo:\n";
+      const std::string diag_key = "  diagnostics:\n";
+      yaml.insert(yaml.find(algo_key) + algo_key.size(), "  ffn: \"" + ffn + "\"\n");
+      yaml.insert(yaml.find(diag_key) + diag_key.size(), "    bk_ffn_da: true\n");
+      std::ofstream(path, std::ios::trunc) << yaml;
+      const std::string label = "config: deprecated model_algo.ffn " + ffn +
+                                (preset.empty() ? "" : " with preset " + preset) +
+                                " and diagnostics.bk_ffn_da load";
+      try {
+        const Config loaded = Config::load_from_file(path);
+        ModelAlgoConfig algo;
+        const std::string error = config_error(loaded, &algo);
+        if (!error.empty()) {
+          expect(false, label + " (" + error + ")");
+          continue;
+        }
+        Rig rig(loaded, backend, algo, ModelRole::Training);
+        expect(dynamic_cast<FeedForward *>(&rig.ffn()) != nullptr,
+               label + ", build FeedForward");
+      } catch (const std::exception &e) {
+        expect(false, label + " (" + e.what() + ")");
+      }
+    }
+  }
+  std::filesystem::remove(path);
+}
+
 void check_config(const Config &base, DeviceBackend &backend) {
   Config cfg = base;
   ModelAlgoConfig algo;
@@ -505,6 +552,8 @@ void check_config(const Config &base, DeviceBackend &backend) {
   const std::string unknown = config_error(cfg);
   expect(unknown.find("unsupported model.activation: gelu") != std::string::npos,
          "config: unknown activation rejected (" + unknown + ")");
+
+  check_deprecated_keys(base, backend);
 
   cfg.model.activation = "gelu_tanh";
   for (const std::string preset : {"unfused", "portable_fused", "max_fused"}) {
@@ -529,10 +578,10 @@ void check_config(const Config &base, DeviceBackend &backend) {
 } // namespace
 
 int main(int argc, char **argv) {
-  const bool io = argc == 6 && std::string(argv[3]) == "--io";
+  const bool io = (argc == 6 || argc == 7) && std::string(argv[3]) == "--io";
   if (argc != 3 && !io) {
     std::cerr << "usage: " << argv[0] << " <config.yaml> <backend plugin .so>"
-              << " [--io <dir> <fp32|bf16_mixed>]\n";
+              << " [--io <dir> <fp32|bf16_mixed> [relu|gelu_tanh]]\n";
     return 2;
   }
   Config cfg = Config::load_from_file(argv[1]);
@@ -551,10 +600,10 @@ int main(int argc, char **argv) {
 
   std::unique_ptr<DeviceBackend> backend = DeviceBackend::create_instance(cfg);
   if (io) {
-    return run_io(cfg, *backend, argv[4], argv[5]);
+    return run_io(cfg, *backend, argv[4], argv[5], argc == 7 ? argv[6] : "gelu_tanh");
   }
   const uint32_t fused = backend->fused_ops();
-  std::cout << "GELU FFN tests on " << argv[2] << " (kFusedOpLinear "
+  std::cout << "FeedForward tests on " << argv[2] << " (kFusedOpLinear "
             << ((fused & kFusedOpLinear) != 0 ? "yes" : "no")
             << ", kFusedOpLinearGelu "
             << ((fused & kFusedOpLinearGelu) != 0 ? "yes" : "no") << ")\n";
@@ -570,8 +619,12 @@ int main(int argc, char **argv) {
     cfg.precision = precision;
     const bool bf16 = precision == Precision::Bf16Mixed;
     const std::string p = bf16 ? "bf16_mixed" : "fp32";
-    compare_ffns(cfg, *backend, p + ", backend ops", bf16);
-    compare_ffns(cfg, fallback, p + ", forced fallback", bf16);
+    for (const ActivationKind activation : {ActivationKind::Relu, ActivationKind::GeluTanh}) {
+      compare_paths(cfg, *backend, fallback, activation,
+                    p + " " + ModelAlgoConfig::activation_name(activation) +
+                        ", fused vs fallback",
+                    bf16);
+    }
   }
 
   cfg.precision = Precision::Fp32;
@@ -581,7 +634,7 @@ int main(int argc, char **argv) {
   check_arena(cfg, *backend, ActivationKind::Relu, "relu",
               {"ffn.h", "ffn.aT", "ffn.da", "ffn.xT"}, {"ffn.h"});
 
-  std::cout << (g_failures == 0 ? "All GELU FFN tests passed.\n"
-                                : "GELU FFN tests FAILED.\n");
+  std::cout << (g_failures == 0 ? "All FeedForward tests passed.\n"
+                                : "FeedForward tests FAILED.\n");
   return g_failures == 0 ? 0 : 1;
 }

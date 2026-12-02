@@ -59,7 +59,6 @@ model:
   max_seq_len: 16
 model_algo:
   attention: "unfused"
-  ffn: "reference"
   position_encoding: "$pos"
 training:
   learning_rate: 0.01
