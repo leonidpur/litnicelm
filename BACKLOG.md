@@ -22,6 +22,11 @@ open: training and validation logits (deliberately not changed).
   which synchronizes the GPU. In PyTorch the same read costs about 12% of
   fp32 throughput at d_model 256. Read losses at the end of a step, or
   accumulate them on the device.
+  Tried 2026-12-03 (dropped commit f02a5d9): losses in device slots read
+  once per step, clip scale and non-finite gate on the device (ABI 28).
+  Gate run_205332 vs run_171617: fp32 +0.27–0.56%, bf16 +0.55–1.10%
+  (accum4, batch 1 × 1024). Not worth the ABI and design cost at this
+  batch size; revisit only for small-batch or CPU-bound configs.
 - **AdamW epsilon.** The AdamW kernels use a fixed `kEps = 1e-8` and ignore
   `training.eps`.
 - **Memory.** Per-layer work buffers that live within one forward or
