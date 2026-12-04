@@ -314,17 +314,20 @@ external corpus they expect.
 
 ### Conan Doyle Corpus
 
-The Doyle experiment config expects this local corpus:
+The Doyle configs and the `vs_bench` comparison read the corpus from
 
 ```text
-${LITNICELM_WORK_ROOT}/doyle/c.doyle
+${LITNICELM_WORK_ROOT}/doyle/c.doyle.clean/
 ```
 
-That corpus was assembled manually from three Conan Doyle/Sherlock Holmes books
-and lightly cleaned for training. The repository keeps the config, but does not
-currently include the corpus itself. Before redistributing `c.doyle`, record the
-exact source editions and cleanup steps, and verify that the text and the
-assembled compilation can be redistributed.
+five texts from Project Gutenberg, cleaned to ASCII. The repository does not
+include the text; `tools/vs_bench/corpus/doyle.py` downloads and rebuilds it
+and checks it against the measured corpus (sources, cleanup rules and use:
+[docs/COMPARISON.md](docs/COMPARISON.md), "Reproduce"):
+
+```bash
+cd tools && python3 -m vs_bench.corpus.doyle
+```
 
 ## Backends
 

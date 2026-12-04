@@ -14,6 +14,7 @@ both and the machinery that connects them.
 | `backends/` | yes | Standalone GPU backend experiment with its own `CMakeLists.txt`; not part of the main build |
 | `cmake/` | yes | Build helpers |
 | `conf/*.yaml` | yes | Checked-in run configs, with paths under `${LITNICELM_WORK_ROOT}` |
+| `conf/bench/` | yes | The `vs_bench` comparison's base config |
 | `conf/logging.yaml` | yes | Logging configuration (see [Logging](#logging)) |
 | `conf/local/` | no | Machine-specific run configs, one folder per project, e.g. `conf/local/doyle/` |
 | `docs/` | yes | Published, reader-facing documents only |

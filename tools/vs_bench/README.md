@@ -18,8 +18,10 @@ password prompt. If permission is unavailable, it stops before training and
 explains the narrowly scoped sudoers rule or manual lock command.
 
 Child-process logs are written outside the repository under
-`$LITNICELM_WORK_ROOT/bench/<date>/` (default root `/mnt/ext_ssd/litnicelm`;
-see `tools/common/work_root.py`). Compact structured results,
+`$LITNICELM_WORK_ROOT/bench/<date>/` (`LITNICELM_WORK_ROOT` is required; see
+`tools/common/work_root.py`). The inputs (corpus, tokenized dataset, parity
+export) are read from `$LITNICELM_WORK_ROOT/doyle/`; docs/COMPARISON.md
+"Reproduce" builds them from a fresh clone. Compact structured results,
 environment metadata, and PyTorch worker request JSON files are written there
 as well. Each green PyTorch command names its request file and can be rerun
 directly. The runner does not overwrite files under `docs/`.

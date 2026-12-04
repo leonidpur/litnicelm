@@ -28,8 +28,6 @@ conf/local/
 
 # Local data and generated training outputs
 data/*
-!data/README.md
-!data/abcd.txt
 artifacts/
 checkpoints/
 /journal/

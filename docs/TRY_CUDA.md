@@ -58,3 +58,39 @@ checkpoints/local/
 journal/local/
 conf/local/
 ```
+
+## 4. Optional: cuDNN for fused attention
+
+The `cudnn_flash` attention and the `max_fused` preset need cuDNN 9 and the
+cudnn-frontend headers; without them the build still succeeds and those
+variants are not offered (`litnicelm list_variants`). CMake looks in
+`LITNICELM_CUDNN_ROOT` (default `~/.local/opt/cudnn-9.28.1-cu12`, holding
+`include/` and `lib/`) and `LITNICELM_CUDNN_FRONTEND_INCLUDE` (default
+`~/.local/opt/cudnn-frontend/include`).
+
+The versions the published benchmarks used: cuDNN 9.28.1 for CUDA 12 from
+NVIDIA's PyPI wheel, and cudnn-frontend 1.17.0:
+
+```bash
+python3 -m venv /tmp/cudnn-dl
+/tmp/cudnn-dl/bin/pip download --no-deps nvidia-cudnn-cu12==9.28.1.4 -d /tmp/cudnn-dl
+python3 -m zipfile -e /tmp/cudnn-dl/nvidia_cudnn_cu12-9.28.1.4-*.whl /tmp/cudnn-dl/wheel
+mkdir -p ~/.local/opt/cudnn-9.28.1-cu12
+cp -r /tmp/cudnn-dl/wheel/nvidia/cudnn/include /tmp/cudnn-dl/wheel/nvidia/cudnn/lib \
+  ~/.local/opt/cudnn-9.28.1-cu12/
+for f in ~/.local/opt/cudnn-9.28.1-cu12/lib/*.so.9; do ln -sf "$(basename "$f")" "${f%.9}"; done
+git clone --depth 1 --branch v1.17.0 https://github.com/NVIDIA/cudnn-frontend \
+  ~/.local/opt/cudnn-frontend
+```
+
+Then configure (or reconfigure) the build. CMake prints
+`cuDNN: .../libcudnn.so (fused causal attention enabled)`:
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+```
+
+For other locations pass `-DLITNICELM_CUDNN_ROOT=<dir>` and
+`-DLITNICELM_CUDNN_FRONTEND_INCLUDE=<dir>/include`. The plugin finds
+`libcudnn.so` at run time through its RPATH.

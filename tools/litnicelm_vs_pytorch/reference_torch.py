@@ -32,9 +32,11 @@ import litnicelm_torch as lt  # noqa: E402
 
 
 def card_val_loss(export_dir):
-    """The best val loss in the export's model card, or None."""
+    """The best val loss in the export's model card, or None: the exporter's
+    "| best val loss | ..." row or a hand-written card's
+    "| best validation loss | ..." row (the TinyStories cards)."""
     card = (Path(export_dir) / "README.md").read_text()
-    m = re.search(r"\| best val loss \| ([0-9.eE+-]+)", card)
+    m = re.search(r"\| best val(?:idation)? loss \| ([0-9.eE+-]+)", card)
     return float(m.group(1)) if m else None
 
 

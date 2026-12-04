@@ -182,25 +182,28 @@ open: training and validation logits (deliberately not changed).
 
 ## Benchmark timing follow-ups (2026-11-22)
 
-- **Full-run report mislabels LitniceLM's speed as steady state.** The
-  `train_speed` vertical's "steady-state tokens/s" for LitniceLM is the
-  `batch_step` total of one `train` run, which includes the first batch's
-  one-time setup (cuDNN graph build and plan timing, ~300 ms in bf16
-  `max_fused`), validation and checkpoints. PyTorch's figure excludes warm-up.
-  The gate's PyTorch ratio now uses the steady-state differential; the full
-  report's ratio and conclusions do not yet.
-- **Re-measure PyTorch.** The gate's reference is `run_003316` (2026-11-03).
+- ~~**Full-run report mislabels LitniceLM's speed as steady state.**~~ Done
+  2026-11-23 (9651335): the full report and the gate both use LitniceLM's
+  `[SteadyState]` figure (batches after 5 warm-up optimizer steps; setup,
+  validation and checkpoints excluded), checked against the epoch
+  differential (within 0.4% in `run_171617`).
+- ~~**Re-measure PyTorch.**~~ Done 2026-12-03: the reference is
+  `evidence/run_171617_results.json` (fresh clone, a265035); it replaced
+  `run_180749` (2026-11-23), not `run_003316`. PyTorch rows moved at most
+  0.5%.
 - **LitniceLM first-call cost.** About 300 ms per process in bf16 `max_fused`,
   mostly cuDNN graph building; plan timing adds ~112 ms of it.
-- **`train_infer_e2e` is intermittent under `ctest -j4`.** It failed in the
-  parallel run on 2026-11-18 and 2026-11-23 and passed when rerun alone both
-  times; not yet investigated (likely a shared path or GPU contention).
-- **Benchmark not reproducible from a fresh clone.** `vs_bench` needs the
-  Doyle corpus (sources and cleanup unrecorded), the untracked base config
-  under `conf/local/doyle/`, tokenizer artifacts and tokenized `.bin` at
-  absolute SSD paths in `run.py`, the 12-epoch FP32 parity export, and an
-  unpinned Python environment. TRY_CUDA.md does not cover cuDNN (needed by
-  `max_fused`). docs/COMPARISON.md "Reproduce" states this.
+- ~~**`train_infer_e2e` is intermittent under `ctest -j4`.**~~ Closed
+  2026-12-03, no change: no shared path (2026-11-26 audit: every file under
+  its own tmp dir); the failures were the bf16 resume tolerance on
+  nondeterministic CUDA runs, fixed 2026-11-29 (exact resave check). 6 of 6
+  `ctest -j4` runs pass (2026-12-03), so not RUN_SERIAL.
+- ~~**Benchmark not reproducible from a fresh clone.**~~ Done 2026-12-03:
+  corpus script `tools/vs_bench/corpus/doyle.py` (Gutenberg sources, cleanup,
+  SHA-256 check), base config in `conf/bench/`, pinned
+  `tools/vs_bench/requirements.lock`, cuDNN in TRY_CUDA.md; proved by a
+  fresh clone + fresh work root run (`run_171617`). The tokenized dataset is
+  byte-identical; the parity checkpoint is retrained (not bitwise).
 - **Inference re-selects cuDNN plans for every new length.** Done (Wave A
   step 1, 2026-11-26): inference builds only the heuristic's first plan,
   untimed, and decodes through a KV cache. Still built once per new prompt
@@ -215,12 +218,9 @@ open: training and validation logits (deliberately not changed).
   resume correctness is checked exactly (`--resave_checkpoint` reproduces the
   first leg's checkpoint byte for byte); |resume - fresh| is now a sanity
   bound, TOL_RESUME 0.02.
-- **`reference_torch.py` can't read the val loss from a hand-written model card.**
-  It looks for the exporter's `| best val loss | …` row; the TinyStories card
-  (2026-11-25) labels it differently, so the comparison needs `--litnicelm-loss`.
+- ~~**`reference_torch.py` can't read the val loss from a hand-written model card.**~~
+  Done 2026-12-03: it also reads `| best validation loss | …`.
 - ~~**TensorBoard sink default dir is relative.**~~ Done 2026-11-29: the
   runs and TensorBoard sinks default to `<work root>/runs` and
   `<work root>/tensorboard`.
-- **Stale `.gitignore` exceptions.** `!data/README.md` and `!data/abcd.txt`
-  whitelist files that do not exist; `data/local/abc.txt` (try scripts) is
-  the only repo-local data file left (found 2026-11-27).
+- ~~**Stale `.gitignore` exceptions.**~~ Done 2026-12-03: removed.

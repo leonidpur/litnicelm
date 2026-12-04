@@ -51,7 +51,7 @@ ADAPTER_PARAMS = MappingProxyType(
     {
         "binary": "build/litnicelm",
         "base_config": (
-            "conf/local/doyle/"
+            "conf/bench/"
             "doyle_clean_spm512_seq1024_l4_d256_b1_rope_val_cosine_e12_accum4.yaml"
         ),
         "benchmark.epochs": 2,
