@@ -5,7 +5,6 @@
 #pragma once
 
 #include "checkpoint.hpp"
-#include "mean_loss.hpp"
 #include "ops.hpp"
 #include "tensor.hpp"
 
@@ -32,11 +31,10 @@ public:
   // Before the batch's backward pass: zeroes the decay zone at the start of
   // a step and the no-decay zone before every batch.
   void begin_batch(bool first_of_step);
-  // Takes the batch's gradients (in the gradient arena) and loss.
-  void add_batch(double loss);
-  // Leaves the mean gradient of the step's batches in the gradient arena and
-  // returns their mean loss.
-  double finish_step();
+  // Takes the batch's gradients (in the gradient arena).
+  void add_batch();
+  // Leaves the mean gradient of the step's batches in the gradient arena.
+  void finish_step();
 
 private:
   const Ops &ops_;
@@ -46,5 +44,4 @@ private:
   TensorView no_decay_sum_;
   bool first_of_step_ = true;
   uint32_t step_batches_ = 0;
-  MeanLoss step_loss_;
 };
