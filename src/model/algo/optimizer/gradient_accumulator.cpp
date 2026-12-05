@@ -31,10 +31,9 @@ void GradientAccumulator::begin_batch(bool first_of_step) {
   }
 }
 
-void GradientAccumulator::add_batch(double loss) {
+void GradientAccumulator::add_batch() {
   if (first_of_step_) {
     step_batches_ = 0;
-    step_loss_ = MeanLoss();
   }
   if (batches_per_step_ > 1 && no_decay_grads_) {
     if (first_of_step_) {
@@ -44,10 +43,9 @@ void GradientAccumulator::add_batch(double loss) {
     }
   }
   step_batches_ += 1;
-  step_loss_.add(loss);
 }
 
-double GradientAccumulator::finish_step() {
+void GradientAccumulator::finish_step() {
   if (batches_per_step_ > 1) {
     const float scale = 1.0f / static_cast<float>(step_batches_);
     if (decay_grads_) {
@@ -57,5 +55,4 @@ double GradientAccumulator::finish_step() {
       ops_.mul_scalar(no_decay_sum_, scale, *no_decay_grads_);
     }
   }
-  return step_loss_.mean();
 }

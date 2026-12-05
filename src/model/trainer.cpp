@@ -29,9 +29,9 @@
 
 
 Trainer::Trainer(const Config &cfg, TensorStore &tensor_store, const Ops &ops,
-                 OptimizerAdamW &opt, Transformer &transformer,
-                 const ArenaView &data_arena, const ArenaView &grad_sum_arena,
-                 GradientStore &gradient_store, AdamStateStore &adam_state_store,
+                 Transformer &transformer, LogitsToLoss &logits_to_loss,
+                 GradientsToWeights &gradients_to_weights,
+                 const ArenaView &data_arena, GradientStore &gradient_store,
                  const AdamStateView &adam_state,
                  DeviceBackend &device_backend,
                  TrainingMemoryManager &memory_manager,
@@ -40,21 +40,18 @@ Trainer::Trainer(const Config &cfg, TensorStore &tensor_store, const Ops &ops,
     : cfg_(cfg),
       tensorStore_(tensor_store),
       ops_(ops),
-      opt_(opt),
       transformer_(transformer),
+      logits_to_loss_(logits_to_loss),
+      gradients_to_weights_(gradients_to_weights),
       data_arena_(data_arena),
       gradientStore_(gradient_store),
-      adamStateStore_(adam_state_store),
       adam_state_(adam_state),
       runtime_flags_(runtime_flags),
       device_backend_(device_backend),
       memory_manager_(memory_manager),
       session_controller_(session_controller),
       diagnostics_(tensor_store, ops, transformer_, gradient_store,
-                   device_backend, runtime_flags_, cfg),
-      accumulator_(ops, cfg.training.batches_per_step,
-                   gradient_store.zone_view(DecayZone::Decay),
-                   gradient_store.zone_view(DecayZone::NoDecay), grad_sum_arena) {
+                   device_backend, runtime_flags_, cfg) {
   runtime_flags_.epoch_report_every =
       (runtime_flags_.epoch_report_every == 0)
           ? cfg_.logging.epoch_report_every
@@ -63,48 +60,9 @@ Trainer::Trainer(const Config &cfg, TensorStore &tensor_store, const Ops &ops,
       std::max<uint32_t>(1, runtime_flags_.epoch_report_every);
   transformer_.set_observer(&session_controller_);
   transformer_.set_diagnostics(&diagnostics_);
-}
-
-void Trainer::zero_gradients() {
-  TensorView grad_view = gradientStore_.full_gradient_view();
-  ops_.fill(grad_view, 0.0f);
-}
-
-double Trainer::compute_global_grad_norm() const {
-  return diagnostics_.compute_global_grad_norm();
-}
-
-void Trainer::clip_gradients() {
-  if (cfg_.training.grad_clip <= 0.0f) {
-    return;
-  }
-  const double grad_norm = compute_global_grad_norm();
-  if (grad_norm <= 0.0) {
-    return;
-  }
-  if (grad_norm <= static_cast<double>(cfg_.training.grad_clip)) {
-    return;
-  }
-  const float scale = static_cast<float>(
-      static_cast<double>(cfg_.training.grad_clip) / (grad_norm + 1e-12));
-  TensorView grad_view = gradientStore_.full_gradient_view();
-  ops_.mul_scalar(grad_view, scale, grad_view);
-}
-
-void Trainer::apply_zone_gradients(DecayZone zone, uint64_t step,
-                                   float learning_rate) {
-  std::optional<TensorView> params = tensorStore_.param_zone_view(zone);
-  if (!params) {
-    return;
-  }
-  std::optional<TensorView> grads = gradientStore_.zone_view(zone);
-  std::optional<TensorView> m = adamStateStore_.m_zone_view(zone);
-  std::optional<TensorView> v = adamStateStore_.v_zone_view(zone);
-  if (!grads || !m || !v) {
-    throw std::runtime_error("Trainer: decay zones of parameters and their state differ");
-  }
-  opt_.step(cfg_.training, learning_rate, *params, *grads, *m, *v, step,
-            /*apply_weight_decay=*/zone == DecayZone::Decay);
+  logits_to_loss_.set_observer(&session_controller_);
+  logits_to_loss_.set_diagnostics(&diagnostics_);
+  gradients_to_weights_.set_diagnostics(&diagnostics_);
 }
 
 double Trainer::train_one_batch(const TrainBatch &batch, BatchInEpoch in_epoch,
@@ -112,14 +70,18 @@ double Trainer::train_one_batch(const TrainBatch &batch, BatchInEpoch in_epoch,
   const bool first_of_step = session_controller_.step_starts_at(in_epoch.index);
   if (first_of_step) {
     session_controller_.on_train_step_start(training_position.optimizer_steps);
+    step_loss_ = MeanLoss();
   }
-  accumulator_.begin_batch(first_of_step);
+  gradients_to_weights_.begin_batch(first_of_step);
   const double batch_loss = forward_backward(batch);
-  accumulator_.add_batch(batch_loss);
+  gradients_to_weights_.end_batch();
+  step_loss_.add(batch_loss);
   if (session_controller_.step_ends_at(in_epoch.index, in_epoch.count)) {
-    const double step_loss = accumulator_.finish_step();
-    apply_optimizer_step(batch, training_position);
-    session_controller_.on_train_step_end(training_position.optimizer_steps, step_loss);
+    const uint64_t steps_done = training_position.optimizer_steps;
+    gradients_to_weights_.apply(batch, steps_done + 1,
+                                session_controller_.learning_rate(steps_done));
+    session_controller_.on_train_step_end(training_position.optimizer_steps,
+                                          step_loss_.mean());
     training_position.optimizer_steps += 1;
   }
   return batch_loss;
@@ -137,46 +99,9 @@ double Trainer::forward_backward(const TrainBatch &batch) {
       static_cast<uint32_t>(token_rows),
       static_cast<uint32_t>(vocab_size));
   transformer_.forward(batch.ids, logits);
-  diagnostics_.after_forward(logits);
-  TensorView loss_scalar = tensorStore_.temp_tr_loss();
-  double loss = 0.0;
-  if (runtime_flags_.probe.loss) {
-    ops_.cross_entropy_mean(logits, batch.targets, loss_scalar);
-    diagnostics_.after_loss_scalar(loss_scalar);
-    session_controller_.probe_loss_ready(loss_scalar, logits, batch.targets);
-    loss = ops_.read_scalar_f32(loss_scalar);
-    ops_.backward_from_logits_targets(logits, batch.targets);
-    diagnostics_.after_logits_targets_backward(logits);
-  } else {
-    ops_.cross_entropy_mean_backward_inplace(logits, batch.targets, loss_scalar);
-    diagnostics_.after_loss_scalar(loss_scalar);
-    diagnostics_.after_cross_entropy_backward(logits);
-    loss = ops_.read_scalar_f32(loss_scalar);
-  }
-  if (!std::isfinite(loss)) {
-    throw std::runtime_error("Trainer::forward_backward produced non-finite loss");
-  }
-
+  const double loss = logits_to_loss_.loss_and_dlogits(logits, batch.targets);
   transformer_.backward(batch.ids, logits, runtime_flags_.probe);
   return loss;
-}
-
-void Trainer::apply_optimizer_step(const TrainBatch &batch,
-                                   const TrainingPosition &training_position) {
-  const uint64_t step = training_position.optimizer_steps + 1;
-  const float learning_rate =
-      session_controller_.learning_rate(training_position.optimizer_steps);
-  try {
-    clip_gradients();
-  } catch (const std::runtime_error &err) {
-    TensorView logits =
-        tensorStore_.temp_tr_logits(batch.batch_size(), batch.seq_len());
-    diagnostics_.handle_nonfinite_grad_norm(
-        batch, logits, err, [this]() { zero_gradients(); });
-  }
-  apply_zone_gradients(DecayZone::Decay, step, learning_rate);
-  apply_zone_gradients(DecayZone::NoDecay, step, learning_rate);
-  memory_manager_.sync_compute_weights();
 }
 
 ValidationResult Trainer::evaluate(IDataLoader &val_dataset) {
@@ -225,7 +150,7 @@ void Trainer::train(IDataLoader &training_dataset, IDataLoader &val_dataset) {
       session_controller_.on_epoch_start(current_epoch);
       training_dataset.reset_epoch();
       TrainBatch batch{};
-      MeanLoss train_loss;
+      MeanLoss mean_train_loss;
       const uint64_t batches_this_epoch = training_dataset.batches_per_epoch();
       for (uint64_t batch_idx = 0; batch_idx < batches_this_epoch; ++batch_idx) {
         //prepare batch and notify observers
@@ -236,14 +161,14 @@ void Trainer::train(IDataLoader &training_dataset, IDataLoader &val_dataset) {
           break;
         }
         //train on the batch
-        const double loss =
+        const double one_batch_loss =
             train_one_batch(batch, {batch_idx, batches_this_epoch}, training_position);
-        session_controller_.on_batch_end(batch_idx, loss);
-        train_loss.add(loss);
+        session_controller_.on_batch_end(batch_idx, one_batch_loss);
+        mean_train_loss.add(one_batch_loss);
       }
       //consolidate epoch metrics
       EpochMetrics metrics;
-      metrics.train_loss = static_cast<float>(train_loss.mean());
+      metrics.train_loss = static_cast<float>(mean_train_loss.mean());
       if (session_controller_.validation_due(current_epoch,
                                              val_dataset.batches_per_epoch())) {
         const ValidationResult validation = evaluate(val_dataset);
@@ -295,9 +220,14 @@ int Trainer::train_entry_point(const Config &cfg, const Command &cmd) {
   TrainingMemoryManager memory_manager(runtime_cfg, algo, *backend, precision,
                                        session_controller);
   const Ops ops(*backend);
-  OptimizerAdamW opt(*backend);
   Transformer transformer(runtime_cfg, algo, memory_manager.tensor_store(),
                           &memory_manager.gradient_store(), ops);
+  LogitsToLoss logits_to_loss(memory_manager.tensor_store(), ops,
+                              cmd.runtime_flags.probe.loss);
+  GradientsToWeights gradients_to_weights(
+      runtime_cfg.training, ops, *backend, memory_manager.tensor_store(),
+      memory_manager.gradient_store(), memory_manager.adam_state_store(),
+      memory_manager.grad_sum_arena(), memory_manager);
 
   const DatasetHeader header = TextDataset::read_header_or_throw(dataset_path);
   const DatasetSplit split = DatasetSplit::from_config(runtime_cfg, header.num_tokens);
@@ -312,11 +242,10 @@ int Trainer::train_entry_point(const Config &cfg, const Command &cmd) {
   
   logger().log(model_events::kTrainingEngineInitialized);
 
-  Trainer trainer(runtime_cfg, memory_manager.tensor_store(), ops, opt, transformer,
+  Trainer trainer(runtime_cfg, memory_manager.tensor_store(), ops, transformer,
+                  logits_to_loss, gradients_to_weights,
                   memory_manager.data_arena(),
-                  memory_manager.grad_sum_arena(),
                   memory_manager.gradient_store(),
-                  memory_manager.adam_state_store(),
                   memory_manager.adam_state(), *backend, memory_manager,
                   session_controller,
                   cmd.runtime_flags);

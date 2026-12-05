@@ -23,6 +23,7 @@ file(GLOB MODEL_SOURCES CONFIGURE_DEPENDS
     src/model/algo/attention/projection/*.cpp
     src/model/algo/composition/*.cpp
     src/model/algo/ffn/*.cpp
+    src/model/algo/optimizer/*.cpp
     src/model/algo/output_head/*.cpp
     src/model/algo/position_encoding/*.cpp
     src/model/memory/*.cpp
