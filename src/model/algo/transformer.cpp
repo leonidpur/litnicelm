@@ -95,7 +95,10 @@ void Transformer::forward(const TensorView &ids, TensorView &logits,
 
   outputHead_->forward(X, logits, last_hidden);
   observer_->on_forward_end();
-  diagnostics_->after_forward(logits);
+  // Inference builds the model without diagnostics (nullptr).
+  if (diagnostics_ != nullptr) {
+    diagnostics_->after_forward(logits);
+  }
 }
 
 void Transformer::backward(const TensorView &ids, const TensorView &dlogits,
