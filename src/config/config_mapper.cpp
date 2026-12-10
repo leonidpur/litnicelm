@@ -486,6 +486,10 @@ bool map_training_fields(const std::string &key, const std::string &value, Confi
     cfg.training.warmup_steps = parse_u64_or_throw(value, key);
     return true;
   }
+  if (key == "training.init_from") {
+    cfg.training.init_from = value;
+    return true;
+  }
   if (key == "training.min_lr_ratio") {
     cfg.training.min_lr_ratio = parse_f32_or_throw(value, key);
     if (!(cfg.training.min_lr_ratio >= 0.0f && cfg.training.min_lr_ratio <= 1.0f)) {
@@ -829,6 +833,7 @@ bool is_path_key(const std::string &key) {
       "paths.model_file_latest",
       "paths.model_file_best",
       "paths.journal_file",
+      "training.init_from",
       "tokenizer.training_corpus",
       "tokenizer.bpe_corpus_file",
       "tokenizer.artifacts_dir",

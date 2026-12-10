@@ -5,7 +5,8 @@
 // Shared helpers in liblitnicelm_utils.
 //
 // hash_utils: FNV-1a 32/64 against the published test vectors, and hashing
-// in pieces equals hashing at once.
+// in pieces equals hashing at once; SHA-256 against the FIPS 180-2 vectors,
+// at once and in pieces.
 // view_geometry: block counts and byte offsets for every suffix rank of
 // contiguous, column-sliced, column-major and size-1-axis views against a
 // brute-force walk of the index tuples; rank 0; errors.
@@ -16,6 +17,7 @@
 #include <litnicelm_utils/path_expander.hpp>
 #include <litnicelm_utils/view_geometry.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -69,6 +71,35 @@ void hash_tests() {
   const uint32_t pieces32 = fnv1a32(fnv1a32(kFnv1a32Offset, text.data(), 7), text.data() + 7,
                                     text.size() - 7);
   expect(whole32 == pieces32, "fnv1a32 in two pieces equals at once");
+}
+
+std::string sha256_of(const std::string &text, size_t piece) {
+  hash_utils::Sha256 sha;
+  for (size_t i = 0; i < text.size(); i += piece) {
+    sha.update(text.data() + i, std::min(piece, text.size() - i));
+  }
+  return sha.hex();
+}
+
+void sha256_tests() {
+  // FIPS 180-2 appendix B vectors, plus the 1,000,000 x 'a' message.
+  const struct {
+    std::string text;
+    const char *digest;
+  } vectors[] = {
+      {"", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+      {"abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+      {"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+       "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"},
+      {std::string(1000000, 'a'),
+       "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"},
+  };
+  for (const auto &v : vectors) {
+    const std::string label = v.text.size() > 64 ? std::to_string(v.text.size()) + " bytes"
+                                                 : "\"" + v.text + "\"";
+    expect(sha256_of(v.text, v.text.size() + 1) == v.digest, "sha256(" + label + ")");
+    expect(sha256_of(v.text, 7) == v.digest, "sha256(" + label + ") in 7-byte pieces");
+  }
 }
 
 TensorViewStruct make_view(std::vector<int64_t> dims, std::vector<int64_t> strides) {
@@ -175,6 +206,7 @@ void path_expander_tests() {
 
 int main() {
   hash_tests();
+  sha256_tests();
   view_geometry_tests();
   path_expander_tests();
   std::cout << (failures == 0 ? "All utils tests passed.\n" : "Utils tests FAILED.\n");

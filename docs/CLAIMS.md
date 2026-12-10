@@ -836,3 +836,238 @@ These entries back the v2 model card on the main branch of
   cd tools && LITNICELM_WORK_ROOT=<work root> ../.venv/bin/python -m vs_bench.gate \
     --baseline <run_165719_gate_results.json> --pytorch-reference ../evidence/run_171617_results.json
   ```
+
+## Reasoning world: shared conditions (C25-C30)
+
+These entries back [REASONING_WORLD.md](REASONING_WORLD.md).
+
+- **Data:** generator and datasets from commit d57fe0a
+  (`tools/reasoning_world/generate.py`, `make_datasets.py`), clean. Data
+  manifest `$D/manifest.json`, sha256
+  `6530366888390456ba2f900937382547f5474a089e6ee2706aec0d96180536c3`. It
+  records the sha256 of every data file, among them:
+  - `reasoning_train.bin`: `46045f34…e5654e`
+  - `mixed_train.bin`: `4bb9de1f…3a7c5ac9`
+  - `test_in.jsonl`: `3cbe121d…3d3514`
+  - `test_deep.jsonl`: `1aba08dd…8cacdc`
+  - `test_names.jsonl`: `531d0929…a215fa`
+  - `test_noise.jsonl`: `bfbf6ce3…a4d8`
+  - `test_crosstalk.jsonl`: `cdf3be5f…e5d74cde`
+- **Scorer:** `tools/reasoning_world/eval.py` at 55a2b45 (the file is
+  unchanged since 4a3f172). Every result below records `scorer_commit`
+  55a2b45 in its `results.json`. The scratch epochs were rescored with it
+  from their saved outputs (`--rescore`); epoch 10 is identical to its
+  f6209c3 scoring. Exceptions: the step-4b `so` and `gold_chain` probes
+  were scored by 8fb7fc1 plus the uncommitted change later committed as
+  f6209c3, and the scratch `template` probe by f6209c3 plus the change
+  committed as 4a3f172.
+- **Models:** tsfull's architecture and tokenizer (C19), `bf16_mixed`,
+  `max_fused`, AdamW (0.9, 0.95, weight decay 0), steps of 4 × 16 × 512
+  tokens, cosine to 10% of the peak learning rate, 1% validation split.
+  - **scratch:** `conf/local/reasoning/scratch_tsfull_arch.yaml`; LR 6e-4,
+    300 warm-up steps, 20 epochs of 595 steps on `reasoning_train.bin`;
+    epoch 10 is the designated baseline.
+  - **scratch_mixed:** `scratch_mixed.yaml`; the same settings on
+    `mixed_train.bin` (702 steps per epoch); epoch 3 selected.
+  - **ft_lr1e-4:** `ft_lr1e-4.yaml`; `training.init_from` = tsfull's best
+    checkpoint (sha256 `04a549e2…e1fff83`, logged at the run start); LR
+    1e-4, 100 warm-up steps, 10 epochs of 702 steps on `mixed_train.bin`;
+    epoch 3 selected.
+  - **ft_lr3e-4:** the same as ft_lr1e-4 with LR 3e-4; epoch 1 selected.
+  - **Selection:** scratch_mixed, ft_lr1e-4 and ft_lr3e-4 used the lowest
+    validation loss among the saved epochs, fixed before any test result was
+    read (`$R/step6_logs/selected.json`).
+  - **Builds:** scratch was trained with a build of 330345f, the fine-tunes
+    and scratch_mixed with a build of 55a2b45. The runs record no Git commit.
+  - **Configs:** the configs are untracked.
+- **Runs:** single seed, one run per model. NVIDIA GeForce RTX 4070 Laptop
+  GPU. Greedy decoding (`infer_batch`, temperature 0, up to 120 new tokens).
+- **Evidence roots:** `$R=/mnt/ext_ssd/litnicelm/reasoning`, `$D=$R/data`,
+  `$E=$R/eval`. Each eval directory holds `results.json`,
+  `predictions.jsonl`, `prompts.txt` and `outputs.txt`.
+  - Step reports: `/mnt/ext_ssd/litnicelm/responses/reasoning-world-step{2,4b,4c,6}_*.md`.
+  - The step-6 tables are made by
+    `/mnt/ext_ssd/litnicelm/responses/reasoning-world-step6-report_step6_20261209-195120.py`.
+- **Reproduce:** not possible from a fresh clone (data, checkpoints and run
+  scripts are on the external SSD). The commands are in REASONING_WORLD.md,
+  "Reproduce".
+
+## C25: Reasoning-world datasets with verified shortest proofs and no overlap
+
+- **Claim:** The training set has 200,000 examples, at 1–3 hops and 3–6
+  distractors. The five test sets are:
+  - test_in: 3,000 examples;
+  - test_deep: 3,000 examples, at 4–6 hops;
+  - test_names: 1,500 examples, with six unseen people and an unseen room;
+  - test_noise: 1,500 examples, with 7–9 distractors;
+  - test_crosstalk: 1,000 examples, each preceded by a related example.
+
+  Every example passes the generator's independent self-check: all worlds
+  consistent with the story agree on the answer, and no shorter set of
+  sentences proves it. The exact story overlap is 0 for every pair of sets.
+  mixed_train adds 16,771 TinyStories stories, 15.3% of its tokens.
+- **Conditions:** Shared conditions above. "Hops" is the length of the
+  shortest proof under the generator's `Reasoner` rules (sound, not complete;
+  see `tools/reasoning_world/README.md`).
+- **Standard:** The generator's `Checker` on every written example. Overlap
+  counts and token statistics are from `make_datasets.py`.
+- **Evidence:** `$D/manifest.json` (`exact_story_overlap`, `tokens`,
+  `sets`), `$D/baselines.json`.
+- **Reproduce:**
+
+  ```bash
+  export LITNICELM_WORK_ROOT=/mnt/ext_ssd/litnicelm
+  REPO=$PWD; git worktree add /tmp/rw d57fe0a && cd /tmp/rw
+  tools/reasoning_world/make_datasets.py --out /tmp/rw_data --litnicelm $REPO/build/litnicelm \
+    --base-config $REPO/conf/local/tinystories/tsfull_spm4096_seq512_l8_d512_b16x4_rope_val_cosine_e1_16mix_max_fused.yaml
+  sha256sum /tmp/rw_data/*.jsonl /tmp/rw_data/*.bin   # compare with $D/manifest.json "files"
+  ```
+
+## C26: In-distribution multi-hop questions are solved from scratch
+
+- **Claim:** The scratch model at epoch 10 scores, answer accuracy / valid
+  chain (event level):
+
+  | test set | accuracy | valid chain |
+  |---|---|---|
+  | test_in | 99.3% | 98.8% |
+  | test_crosstalk | 99.5% | 99.2% |
+  | test_noise | 90.2% | 81.6% |
+
+  On test_in, ft_lr1e-4 scores 99.4% / 98.9% and scratch_mixed 97.6% /
+  95.9%.
+- **Conditions:** Shared conditions above; greedy decoding.
+- **Standard:**
+  - The answer must equal the gold answer.
+  - A chain is valid if its sentences, parsed to events, are story events
+    that prove the answer (`eval.py`, `chain_valid_events`).
+- **Evidence:** `$E/scratch_e10_rescored_55a2b45/results.json`,
+  `$E/ft_lr1e-4_e3/results.json`, `$E/scratch_mixed_e3/results.json`.
+- **Reproduce:**
+
+  ```bash
+  python3 tools/reasoning_world/eval.py --config conf/local/reasoning/scratch_tsfull_arch.yaml \
+    --tests $D/test_in.jsonl $D/test_deep.jsonl $D/test_names.jsonl $D/test_noise.jsonl $D/test_crosstalk.jsonl \
+    --rescore $E/scratch_e10 --out $E/scratch_e10_rescored_55a2b45
+  ```
+
+## C27: Story pretraining makes unseen names work: 17.5% / 27.5% → 84.9%
+
+- **Claim:** On test_names (1,500 items), answer accuracy is:
+  - scratch: 17.5%, with 0.0% valid chains;
+  - scratch_mixed: 27.5%, with 2.5% valid chains;
+  - ft_lr1e-4: 84.9%, with 66.8% valid chains.
+
+  By question kind:
+
+  | question kind | scratch | scratch_mixed | ft_lr1e-4 |
+  |---|---|---|---|
+  | Where is the <object>? | 50.5% | 68.8% | 85.9% |
+  | Where is <person>? | 0.0% | 8.9% | 80.0% |
+  | Who has the <object>? | 0.0% | 2.6% | 88.7% |
+
+  The share of outputs that contain a training name (Lily, Tom, Mia, Ben,
+  Sam, Anna; none occurs in the test stories) is 100% for scratch, 96.9% for
+  scratch_mixed and 16.8% for ft_lr1e-4.
+- **Conditions:** Shared conditions above. One seed per model. Training uses
+  only six names.
+- **Standard:** As C26. A training name is counted when the generated text
+  contains it as a capitalized word.
+- **Evidence:** the `results.json` and `predictions.jsonl` of
+  `$E/scratch_e10_rescored_55a2b45`, `$E/scratch_mixed_e3` and
+  `$E/ft_lr1e-4_e3`; `reasoning-world-step6_20261209-195120.md` section 3.
+- **Reproduce:**
+
+  ```bash
+  python3 tools/reasoning_world/eval.py --config conf/local/reasoning/ft_lr1e-4.yaml \
+    --checkpoint $R/checkpoints/ft_lr1e-4_e3.ckpt \
+    --tests $D/test_in.jsonl $D/test_deep.jsonl $D/test_names.jsonl $D/test_noise.jsonl $D/test_crosstalk.jsonl \
+    --out $E/ft_lr1e-4_e3
+  python3 /mnt/ext_ssd/litnicelm/responses/reasoning-world-step6-report_step6_20261209-195120.py /tmp/step6_tables.md
+  ```
+
+## C28: Story pretraining speeds up learning
+
+- **Claim:** test_in answer accuracy by epoch:
+
+  | model | epoch 1 | epoch 3 | epoch 10 |
+  |---|---|---|---|
+  | scratch | 45.0% | 75.5% | 99.3% |
+  | scratch_mixed | 75.2% | 97.6% | 99.4% |
+  | ft_lr1e-4 | 91.0% | 99.4% | 99.7% |
+
+  ft_lr1e-4 reaches scratch's epoch-10 accuracy at epoch 3.
+- **Conditions:** Shared conditions above. An epoch is 595 steps for
+  scratch and 702 for the mixed-data runs. The learning-rate schedules
+  differ: 20-epoch cosine for the scratch runs, 10-epoch for the fine-tune.
+- **Standard:** As C26, on checkpoint copies taken after each listed epoch.
+- **Evidence:** `$E/scratch_e{1,3,10}_rescored_55a2b45`,
+  `$E/scratch_mixed_e{1,3,10}`, `$E/ft_lr1e-4_e{1,3,10}` (`results.json`).
+- **Reproduce:** the `eval.py` command of C27 for each checkpoint copy
+  `$R/checkpoints/<run>_e<epoch>.ckpt`.
+
+## C29: No gain on depth; beyond training depth the written chain is compressed
+
+- **Claim:** On test_deep (4–6 hops, 3,000 items), answer accuracy / valid
+  chain is:
+  - scratch: 89.5% / 0.0%;
+  - scratch_mixed: 85.3% / 1.5%;
+  - ft_lr1e-4: 84.1% / 6.7%.
+
+  The scratch model writes at most 3 chain sentences for 100% of items (3
+  sentences for 89.7%). Its correct answers split into 36.8% of items with
+  invented events in the chain and 52.8% with real events that do not prove
+  the answer. Probes on scratch epoch 10, on test_deep:
+  - without a chain ("A: So"): 47.0%;
+  - the first word after "A: So the <object> is in the" (or "A: So <person>
+    is in the"): 56.6%, against chance 27.2%;
+  - given the gold chain: 92.8% (100%, 90.6% and 87.8% at 4, 5 and 6 hops).
+- **Conditions:** Shared conditions above. Training chains have at most 3
+  hops. Scorer commits as noted in the shared conditions.
+- **Standard:** As C26. Chance for the template probe is the mean over items
+  of 1 / (number of distinct candidate rooms or people in the story).
+  Sentence counts are the parsed `chain` field of `predictions.jsonl`.
+- **Evidence:** `$E/scratch_e10_rescored_55a2b45`, `$E/scratch_mixed_e3`,
+  `$E/ft_lr1e-4_e3`, `$E/scratch_e10_so`, `$E/scratch_e10_template`,
+  `$E/scratch_e10_gold_chain`;
+  `reasoning-world-step4b_20261209-161627_tables.md`,
+  `reasoning-world-step4c_20261209-162123_table.md`.
+- **Reproduce:**
+
+  ```bash
+  for m in so gold_chain template; do
+    python3 tools/reasoning_world/eval.py --config conf/local/reasoning/scratch_tsfull_arch.yaml \
+      --checkpoint $R/checkpoints/scratch_tsfull_arch_e10.ckpt --prefill $m \
+      --tests $D/test_in.jsonl $D/test_deep.jsonl $D/test_noise.jsonl --out $E/scratch_e10_$m
+  done
+  ```
+
+## C30: Fluency cost of the fine-tune: +6.5% bits per byte
+
+- **Claim:** On the official `TinyStoriesV2-GPT4-valid.txt` (5,832,704
+  tokens, 22,500,859 bytes scored):
+
+  | model | mean loss per token | bits per byte |
+  |---|---|---|
+  | tsfull | 1.1162721 | 0.4175 (reproducing C20) |
+  | ft_lr1e-4, epoch 3 | 1.1891185 | 0.4447 (+6.5%) |
+  | ft_lr3e-4, epoch 1 | 1.2377207 | 0.4629 (+10.9%) |
+- **Conditions:** As C18/C20:
+  - `bpb_spm.py` on the `litnicelm export` safetensors;
+  - FP32, TF32 off;
+  - windows of 512 at stride 512, batches of 16;
+  - text sha256 `6874bae9…c0585d`, tokenized file `2186435d…eac493a5`.
+
+  Exports, by `model.safetensors` sha256:
+  - ft_lr1e-4: `cfd324c1a30c5edf50655b8d4596898280b12fe0e9ed1a3f4be31895696b0354`;
+  - ft_lr3e-4: `1b5826325e51d0121f089f6d6654c7d03d27daceb0beffba38fd7a681cdd4650`.
+- **Standard:** PyTorch cross-entropy summed over the scored tokens, divided
+  by the UTF-8 bytes they cover × ln 2.
+- **Evidence:** `$R/fluency_step6/{tsfull,ft_lr1e-4_e3,ft_lr3e-4_e1}_bpb.json`,
+  `$R/fluency_step6/inputs_sha256.txt`, greedy samples
+  `$R/fluency_step6/*_sample_{1,2,3}.out`.
+- **Reproduce:**
+
+  ```bash
+  bash $R/step6_logs/fluency_step6.sh
+  ```

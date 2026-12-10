@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -393,6 +394,104 @@ std::string inspect_distribution(InferRuntime &rt, const std::string &prompt) {
   }
   return oss.str();
 }
+// infer_batch line format: \n \r \t and \\ escaped, so one prompt or one
+// continuation is one line.
+std::string unescape_line(const std::string &v) {
+  std::string out;
+  out.reserve(v.size());
+  for (size_t i = 0; i < v.size(); ++i) {
+    if (v[i] != '\\' || i + 1 >= v.size()) {
+      out.push_back(v[i]);
+      continue;
+    }
+    const char next = v[++i];
+    switch (next) {
+    case 'n':
+      out.push_back('\n');
+      break;
+    case 'r':
+      out.push_back('\r');
+      break;
+    case 't':
+      out.push_back('\t');
+      break;
+    case '\\':
+      out.push_back('\\');
+      break;
+    default:
+      out.push_back('\\');
+      out.push_back(next);
+      break;
+    }
+  }
+  return out;
+}
+
+std::string escape_line(const std::string &v) {
+  std::string out;
+  out.reserve(v.size());
+  for (char ch : v) {
+    switch (ch) {
+    case '\n':
+      out += "\\n";
+      break;
+    case '\r':
+      out += "\\r";
+      break;
+    case '\t':
+      out += "\\t";
+      break;
+    case '\\':
+      out += "\\\\";
+      break;
+    default:
+      out.push_back(ch);
+    }
+  }
+  return out;
+}
+
+struct Continuation {
+  std::string text;
+  size_t new_tokens = 0;
+  bool stopped = false;
+};
+
+// The text generated after `prompt` (sampling as configured; greedy at
+// temp 0), ending after max_new tokens or just before the first occurrence
+// of `stop` (non-empty). Unlike generate_text it logs nothing per prompt.
+Continuation continue_prompt(InferRuntime &rt, const std::string &prompt,
+                             const std::string &stop) {
+  std::vector<int32_t> ids = prompt_ids(*rt.tokenizer, prompt);
+  const size_t prompt_tokens = ids.size();
+  const std::string decoded_prompt = rt.tokenizer->decode(ids);
+  std::mt19937 rng(rt.cfg.inference.seed);
+  const std::unique_ptr<INextTokenLogits> next = make_next_token_logits(
+      rt.cfg, *rt.model, rt.memory_manager->tensor_store(), *rt.backend,
+      trained_context(rt));
+  Continuation out;
+  for (uint32_t step = 0; step < rt.cfg.inference.max_new; ++step) {
+    ids.push_back(
+        select_next_token_sampled(next->next_logits(ids), rt.cfg.inference, rng));
+    const std::string full = rt.tokenizer->decode(ids);
+    if (full.compare(0, decoded_prompt.size(), decoded_prompt) == 0) {
+      out.text = full.substr(decoded_prompt.size());
+    } else {
+      out.text = rt.tokenizer->decode(std::vector<int32_t>(
+          ids.begin() + static_cast<std::ptrdiff_t>(prompt_tokens), ids.end()));
+    }
+    if (!stop.empty()) {
+      const size_t at = out.text.find(stop);
+      if (at != std::string::npos) {
+        out.text.resize(at);
+        out.stopped = true;
+        break;
+      }
+    }
+  }
+  out.new_tokens = ids.size() - prompt_tokens;
+  return out;
+}
 } // namespace
 
 int run_infer_mode(const Config &cfg, ProgramTerminal &terminal) {
@@ -426,5 +525,58 @@ int run_inferloop_mode(const Config &cfg, ProgramTerminal &terminal) {
     terminal.generated_text(generate_text(rt, prompt));
   }
   terminal.loop_ended();
+  return 0;
+}
+
+int run_infer_batch_mode(const Config &cfg, const std::string &prompts_file,
+                         const std::string &out_file, const std::string &stop) {
+  std::ifstream in(prompts_file, std::ios::binary);
+  if (!in) {
+    throw std::runtime_error("infer_batch: cannot read " + prompts_file);
+  }
+  std::vector<std::string> prompts;
+  for (std::string line; std::getline(in, line);) {
+    prompts.push_back(unescape_line(line));
+  }
+  std::ofstream out(out_file, std::ios::binary | std::ios::trunc);
+  if (!out) {
+    throw std::runtime_error("infer_batch: cannot write " + out_file);
+  }
+
+  InferRuntime rt(cfg);
+  load_weights_or_throw(rt);
+  const std::string stop_text = unescape_line(stop);
+  std::ostringstream start;
+  start << "Batch inference started: prompts=" << prompts.size()
+        << " max_new=" << rt.cfg.inference.max_new
+        << " temp=" << rt.cfg.inference.temp << " top_k=" << rt.cfg.inference.top_k
+        << " top_p=" << rt.cfg.inference.top_p << " seed=" << rt.cfg.inference.seed
+        << R"( stop=")" << escape_line(stop_text) << R"(")"
+        << " kv_cache=" << (rt.cfg.inference.kv_cache ? "true" : "false");
+  logger().log(model_events::kInferenceStart, start.str());
+
+  const auto t0 = std::chrono::steady_clock::now();
+  size_t new_tokens = 0;
+  size_t stopped = 0;
+  for (const std::string &prompt : prompts) {
+    const Continuation c = continue_prompt(rt, prompt, stop_text);
+    new_tokens += c.new_tokens;
+    stopped += c.stopped ? 1 : 0;
+    out << escape_line(c.text) << '\n';
+  }
+  out.flush();
+  if (!out) {
+    throw std::runtime_error("infer_batch: write failed: " + out_file);
+  }
+  const double secs =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  std::ostringstream end;
+  end << std::fixed << std::setprecision(3) << "Batch inference complete: prompts="
+      << prompts.size() << " stopped=" << stopped << " new_tokens=" << new_tokens
+      << " seconds=" << secs << " prompts_per_s="
+      << (secs > 0 ? static_cast<double>(prompts.size()) / secs : 0.0)
+      << " new_tokens_per_s="
+      << (secs > 0 ? static_cast<double>(new_tokens) / secs : 0.0);
+  logger().log(model_events::kInferenceEnd, end.str());
   return 0;
 }

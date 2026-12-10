@@ -36,6 +36,19 @@ inline constexpr EventDef kResumeSucceeded{
     "observers.resume_succeeded",
     EventType::History,
     "  -> Success. Resumed at Step"};
+inline constexpr EventDef kInitFromApplied{
+    "observers.init_from_applied",
+    EventType::History,
+    "[TrainingSessionController] Initialized weights from init_from",
+    kAnsiCyan};
+inline constexpr EventDef kInitFromSkippedResumed{
+    "observers.init_from_skipped_resumed",
+    EventType::History,
+    "[TrainingSessionController] Resumed this run's own checkpoint; init_from ignored:"};
+inline constexpr EventDef kInitFromRefused{
+    "observers.init_from_refused",
+    EventType::Error,
+    "[TrainingSessionController]"};
 inline constexpr EventDef kTrainingStart{
     "observers.training_start",
     EventType::Info,

@@ -462,6 +462,28 @@ add_test(NAME train_infer_e2e
 set_tests_properties(train_infer_e2e PROPERTIES LABELS e2e SKIP_RETURN_CODE 77
                                                 TIMEOUT 300)
 
+# infer_batch: one model load, many prompts (about 10 s).
+if(TARGET litnice_backend_cublas_plugin)
+  set(INFER_BATCH_E2E_PLUGIN $<TARGET_FILE:litnice_backend_cublas_plugin>)
+else()
+  set(INFER_BATCH_E2E_PLUGIN $<TARGET_FILE:litnice_backend_cpu>)
+endif()
+add_test(NAME infer_batch_e2e
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/infer_batch_e2e.sh
+                 $<TARGET_FILE:litnicelm>
+                 ${INFER_BATCH_E2E_PLUGIN}
+                 ${CMAKE_CURRENT_BINARY_DIR}/infer_batch_e2e_tmp)
+set_tests_properties(infer_batch_e2e PROPERTIES LABELS e2e TIMEOUT 120)
+
+# training.init_from: weights from another checkpoint, refusals, and the
+# interaction with --incremental (about 20 s).
+add_test(NAME init_from_e2e
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/init_from_e2e.sh
+                 $<TARGET_FILE:litnicelm>
+                 ${INFER_BATCH_E2E_PLUGIN}
+                 ${CMAKE_CURRENT_BINARY_DIR}/init_from_e2e_tmp)
+set_tests_properties(init_from_e2e PROPERTIES LABELS e2e TIMEOUT 180)
+
 # model.activation in the checkpoint (format v8 for gelu_tanh, refused
 # under relu), and ReLU bitwise against the pre-GELU baseline on the public
 # configs (CPU training; CUDA forward), where the golden file's platform

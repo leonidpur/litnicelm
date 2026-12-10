@@ -92,6 +92,11 @@ struct TrainingConfig {
   float min_lr_ratio = 0.1f;
   // Batches whose mean gradient makes one optimizer step (1: one per batch).
   uint32_t batches_per_step = 1;
+  // A checkpoint whose weights start a fresh run (empty: none): the model
+  // and tokenizer must match it; AdamW state, step, epoch, LR schedule and
+  // convergence monitor start fresh. Resuming this run's own latest
+  // checkpoint (incremental) takes precedence.
+  std::string init_from;
   DiagnosticsConfig diagnostics;
 };
 
@@ -256,6 +261,7 @@ struct Command {
     INFER,
     INSPECT,
     INFERLOOP,
+    INFER_BATCH,
     EXPORT,
     LIST_VARIANTS,  // needs no config
   };
@@ -296,4 +302,12 @@ struct Command {
   float top_p_override;
   bool has_seed_override;
   uint32_t seed_override;
+
+  // infer_batch: prompts file (one prompt per line, with the escapes \n
+  // \r \t and \\ ), output file (one continuation per line, same escapes), and
+  // a stop text: generation ends where the continuation first contains it
+  // (empty: run to max_new).
+  std::string batch_prompts_file;
+  std::string batch_out_file;
+  std::string batch_stop;
 };

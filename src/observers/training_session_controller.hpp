@@ -6,6 +6,7 @@
 
 #include "backend/device_backend.hpp"
 #include "checkpoint.hpp"
+#include "checkpoint_initializer.hpp"
 #include "tensor_store.hpp"
 #include "checkpoint_policy.hpp"
 #include "checkpoint_store.hpp"
@@ -81,8 +82,13 @@ public:
   void init_tensors_xy_ready(const TensorView &X, const TensorView &Y,
                              const TensorView &tok_emb) override;
 
-  // Resumes from the latest checkpoint or initializes parameters and
-  // optimizer state; returns the position training starts from.
+  // How restore_or_initialize started the run.
+  enum class StartKind { Fresh, Resumed, InitFrom };
+  // Resumes from the latest checkpoint (incremental), else starts from
+  // training.init_from's weights, else initializes parameters; optimizer
+  // state is fresh unless resumed. Returns the position training starts
+  // from. Throws CheckpointError when init_from is refused, and when it is
+  // set while this run's own latest checkpoint exists but fails to resume.
   TrainingPosition restore_or_initialize(TensorStore &tensor_store,
                                         DeviceBackend &device_backend,
                                         const ArenaView &data_arena,
@@ -90,12 +96,15 @@ public:
                                         uint64_t batches_per_epoch);
   // --resave_checkpoint: whether this run only resaves the restored state.
   bool resave_requested() const { return training_plan_.resave(); }
-  // Writes the state restore_or_initialize restored to the --resave_checkpoint
-  // path; throws when nothing was resumed.
+  // Writes the state restore_or_initialize restored (resumed, or initialized
+  // from init_from) to the --resave_checkpoint path; throws otherwise.
   void resave_checkpoint(const TrainingPosition &training_position,
                          DeviceBackend &device_backend,
                          const ArenaView &data_arena,
                          const AdamStateView &adam_state) const;
+  StartKind start_kind() const { return start_kind_; }
+  // The source checkpoint, when start_kind() is InitFrom.
+  const InitFromRecord &init_from_record() const { return init_from_record_; }
   void on_training_start(const TrainingPosition &training_position,
                          uint64_t batches_per_epoch) override;
   void on_training_end(const TrainingPosition &training_position) override;
@@ -135,6 +144,11 @@ private:
                           const ArenaView &data_arena,
                           const AdamStateView &adam_state,
                           uint64_t steps_per_epoch);
+  // Starts from training.init_from: weights loaded, optimizer state fresh.
+  void initialize_from_checkpoint(TrainingPosition &training_position,
+                                  DeviceBackend &device_backend,
+                                  const ArenaView &data_arena,
+                                  const AdamStateView &adam_state);
 
   const Config &cfg_;
   const TrainingPlan training_plan_;
@@ -145,8 +159,11 @@ private:
   ConvergenceMonitor convergence_monitor_;
   CheckpointStore checkpoint_store_;
   CheckpointPolicy checkpoint_policy_;
+  CheckpointInitializer checkpoint_initializer_;
   // restore_or_initialize resumed from a checkpoint.
   bool resumed_ = false;
+  StartKind start_kind_ = StartKind::Fresh;
+  InitFromRecord init_from_record_;
   // The run's plan for the rate; built once the step count is known.
   std::optional<LearningRateSchedule> lr_schedule_;
 };

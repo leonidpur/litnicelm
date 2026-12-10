@@ -378,6 +378,30 @@ cmake -S . -B build \
   -DWORKFLOW_INFER_PROMPT="a b c "
 ```
 
+## Reasoning World Experiment
+
+A synthetic multi-hop task: short stories about people, rooms and objects,
+then a question whose answer quotes the shortest proof. The same 29M model
+was trained from scratch and fine-tuned from the TinyStories demo model. The
+headline numbers are answer accuracy with greedy decoding, one seed per
+model:
+
+- **In range, solved from scratch:** 99.3% on 1–3 hop questions, with 98.8%
+  valid proofs.
+- **Pretraining makes unseen names work:** with six people never seen in
+  training, accuracy is 17.5% from scratch, 27.5% from scratch with stories
+  mixed in, and **84.9%** when fine-tuned from the story model.
+- **No gain on longer proofs:** on 4–6 hops, 89.5% from scratch and 84.1%
+  fine-tuned. Almost no proof is valid; the models mostly write 3
+  steps.
+- **Cost:** +6.5% bits per byte on the official TinyStories validation set.
+
+![Answer accuracy and valid chains by hop count](docs/img/reasoning_world/accuracy_by_hops.png)
+
+Setup, results, limitations and reproduction are in
+[docs/REASONING_WORLD.md](docs/REASONING_WORLD.md); evidence is in
+[docs/CLAIMS.md](docs/CLAIMS.md), C25–C30.
+
 ## Repository Layout
 
 ```text

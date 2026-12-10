@@ -319,6 +319,45 @@ void parse_infer_args(const std::vector<std::string> &args, Command &cmd,
     cmd.prompt = positional[0];
   }
 }
+// infer_batch --prompts_file <path> --out <path> [--stop TEXT] plus the
+// sampling flags of infer (no prompt).
+void parse_infer_batch_args(const std::vector<std::string> &args, Command &cmd) {
+  std::vector<std::string> rest;
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string &arg = args[i];
+    std::string *field = nullptr;
+    std::string flag;
+    for (const char *f : {"--prompts_file", "--out", "--stop"}) {
+      if (arg == f || arg.rfind(std::string(f) + "=", 0) == 0) {
+        flag = f;
+        field = flag == "--prompts_file" ? &cmd.batch_prompts_file
+                : flag == "--out"        ? &cmd.batch_out_file
+                                         : &cmd.batch_stop;
+        break;
+      }
+    }
+    if (field == nullptr) {
+      rest.push_back(arg);
+      continue;
+    }
+    if (arg == flag) {
+      if (i + 1 >= args.size()) {
+        throw std::runtime_error(flag + " requires a value");
+      }
+      *field = args[++i];
+    } else {
+      *field = arg.substr(flag.size() + 1);
+    }
+  }
+  parse_infer_args(rest, cmd, /*allow_prompt_positional=*/false);
+  if (cmd.has_prompt_override) {
+    throw std::runtime_error("infer_batch takes prompts from --prompts_file, not --prompt");
+  }
+  if (cmd.batch_prompts_file.empty() || cmd.batch_out_file.empty()) {
+    throw std::runtime_error("infer_batch requires --prompts_file <path> and --out <path>");
+  }
+}
+
 // export --out <dir> [--checkpoint <path>]
 void parse_export_args(const std::vector<std::string> &args, Command &cmd) {
   for (size_t i = 0; i < args.size(); ++i) {
@@ -391,6 +430,12 @@ std::string CliParser::usage_text() {
          "[--prompt TEXT] [--max_new N] [--temp X] [--top_k K] [--top_p P] [--seed N]\n"
       << "  Interactive inference:\n"
       << "    ./build/litnicelm inferloop --config <config.yaml>\n"
+      << "  Batch inference (one model load; one prompt per line, \\n \\t \\r \\\\ "
+         "escapes; one continuation per line, same escapes; --stop ends a\n"
+         "  continuation where it first contains TEXT, written escaped):\n"
+      << "    ./build/litnicelm infer_batch --config <config.yaml> --prompts_file <path> "
+         "--out <path> [--stop TEXT] [--max_new N] [--temp X] [--top_k K] [--top_p P] "
+         "[--seed N]\n"
       << "  Export to a Hugging Face model directory:\n"
       << "    ./build/litnicelm export --config <config.yaml> --out <dir> "
          "[--checkpoint <path>]\n"
@@ -431,6 +476,8 @@ std::string CliParser::target_name(Command::Target target) {
     return "inspect";
   case Command::Target::INFERLOOP:
     return "inferloop";
+  case Command::Target::INFER_BATCH:
+    return "infer_batch";
   case Command::Target::EXPORT:
     return "export";
   case Command::Target::LIST_VARIANTS:
@@ -474,6 +521,9 @@ Command CliParser::parse(int argc, char **argv) {
   cmd.seed_override = 0;
   cmd.export_out_dir.clear();
   cmd.export_checkpoint.clear();
+  cmd.batch_prompts_file.clear();
+  cmd.batch_out_file.clear();
+  cmd.batch_stop.clear();
 
   size_t arg_start = 1;
   if (argc > 1) {
@@ -497,6 +547,9 @@ Command CliParser::parse(int argc, char **argv) {
       arg_start = 2;
     } else if (candidate == "inferloop") {
       cmd.target = Command::Target::INFERLOOP;
+      arg_start = 2;
+    } else if (candidate == "infer_batch") {
+      cmd.target = Command::Target::INFER_BATCH;
       arg_start = 2;
     } else if (candidate == "export") {
       cmd.target = Command::Target::EXPORT;
@@ -557,6 +610,9 @@ Command CliParser::parse(int argc, char **argv) {
     break;
   case Command::Target::INFERLOOP:
     parse_infer_args(args, cmd, /*allow_prompt_positional=*/false);
+    break;
+  case Command::Target::INFER_BATCH:
+    parse_infer_batch_args(args, cmd);
     break;
   case Command::Target::EXPORT:
     parse_export_args(args, cmd);

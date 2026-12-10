@@ -186,8 +186,11 @@ std::string config_to_yaml(const Config &cfg) {
     << "  lr_schedule: " << quoted(t.lr_schedule) << "\n"
     << "  warmup_steps: " << t.warmup_steps << "\n"
     << "  min_lr_ratio: " << format_utils::float_text(t.min_lr_ratio) << "\n"
-    << "  batches_per_step: " << t.batches_per_step << "\n"
-    << "  diagnostics:\n";
+    << "  batches_per_step: " << t.batches_per_step << "\n";
+  if (!t.init_from.empty()) {
+    y << "  init_from: " << quoted(t.init_from) << "\n";
+  }
+  y << "  diagnostics:\n";
 #define LITNICE_DUMP_DIAGNOSTIC(name) \
   y << "    " #name ": " << boolean(t.diagnostics.name) << "\n";
   LITNICE_DIAGNOSTICS_FIELDS(LITNICE_DUMP_DIAGNOSTIC)

@@ -42,7 +42,8 @@ TrainingSessionController::TrainingSessionController(const Config &cfg,
       training_plan_(TrainingPlan::from(cfg, cmd)),
       convergence_monitor_(cfg),
       checkpoint_store_(cfg, algo, reporters_),
-      checkpoint_policy_(cfg, training_plan_.mode) {
+      checkpoint_policy_(cfg, training_plan_.mode),
+      checkpoint_initializer_(cfg, algo) {
   add_observer(std::make_unique<TrackingObserver>(cfg, cmd, *this));
   add_observer(
       std::make_unique<ReportingObserver>(report_renderer, cmd.runtime_flags.probe));
@@ -211,16 +212,59 @@ TrainingPosition TrainingSessionController::restore_or_initialize(
                                           data_arena, adam_state,
                                           steps_per_epoch(batches_per_epoch));
   resumed_ = resumed;
-  if (!resumed) {
+  start_kind_ = resumed ? StartKind::Resumed : StartKind::Fresh;
+  if (resumed) {
+    if (checkpoint_initializer_.enabled()) {
+      logger().log(observers_events::kInitFromSkippedResumed,
+                   checkpoint_initializer_.source() + " (resumed " +
+                       checkpoint_store_.latest_path() + ")",
+                   LogFields()
+                       .str("init_from", checkpoint_initializer_.source())
+                       .str("resumed", checkpoint_store_.latest_path()));
+    }
+    if (convergence_monitor_.should_stop()) {
+      convergence_monitor_.clear_persisted_stop_for_resume();
+    }
+  } else if (checkpoint_initializer_.enabled()) {
+    initialize_from_checkpoint(training_position, device_backend, data_arena,
+                               adam_state);
+  } else {
     tensor_store.initialize_parameters_deterministic(device_backend);
     training_position.optimizer_steps = 0;
     training_position.epoch = 0;
     zero_buffer(device_backend, adam_state.base, adam_state.bytes);
     logger().log(observers_events::kFreshInitialization);
-  } else if (convergence_monitor_.should_stop()) {
-    convergence_monitor_.clear_persisted_stop_for_resume();
   }
   return training_position;
+}
+
+void TrainingSessionController::initialize_from_checkpoint(
+    TrainingPosition &training_position, DeviceBackend &device_backend,
+    const ArenaView &data_arena, const AdamStateView &adam_state) {
+  const std::string &source = checkpoint_initializer_.source();
+  try {
+    // A staged run whose own checkpoint will not load must not silently
+    // restart from the source.
+    if (cfg_.training.incremental && checkpoint_store_.latest_exists()) {
+      throw CheckpointError("init_from " + source + " refused: this run's own latest checkpoint " +
+                            checkpoint_store_.latest_path() +
+                            " exists but could not be resumed");
+    }
+    init_from_record_ = checkpoint_initializer_.apply(device_backend, data_arena, adam_state);
+  } catch (const CheckpointError &e) {
+    logger().log(observers_events::kInitFromRefused, e.what(),
+                 LogFields().str("init_from", source));
+    throw;
+  }
+  training_position.optimizer_steps = 0;
+  training_position.epoch = 0;
+  start_kind_ = StartKind::InitFrom;
+  logger().log(observers_events::kInitFromApplied,
+               init_from_record_.path + " (sha256 " + init_from_record_.sha256 +
+                   "); optimizer state, step and epoch start fresh",
+               LogFields()
+                   .str("init_from", init_from_record_.path)
+                   .str("sha256", init_from_record_.sha256));
 }
 
 bool TrainingSessionController::resume_from_latest(
@@ -265,9 +309,9 @@ bool TrainingSessionController::resume_from_latest(
 void TrainingSessionController::resave_checkpoint(
     const TrainingPosition &training_position, DeviceBackend &device_backend,
     const ArenaView &data_arena, const AdamStateView &adam_state) const {
-  if (!resumed_) {
+  if (start_kind_ == StartKind::Fresh) {
     throw std::runtime_error(
-        "--resave_checkpoint needs a checkpoint to resume: " +
+        "--resave_checkpoint needs a checkpoint to resume or training.init_from: " +
         checkpoint_store_.latest_path() +
         " was not loaded (missing, unreadable, or --incremental=false)");
   }

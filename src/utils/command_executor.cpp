@@ -24,6 +24,9 @@ int CommandExecutor::run(const Command &cmd, const Config &cfg) {
     return run_inspect_mode(cfg, terminal);
   case Command::Target::INFERLOOP:
     return run_inferloop_mode(cfg, terminal);
+  case Command::Target::INFER_BATCH:
+    return run_infer_batch_mode(cfg, cmd.batch_prompts_file, cmd.batch_out_file,
+                                cmd.batch_stop);
   case Command::Target::EXPORT:
     return HfExporter::run(cfg, {cmd.export_out_dir, cmd.export_checkpoint});
   case Command::Target::DRY_RUN:

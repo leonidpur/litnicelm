@@ -56,6 +56,23 @@ void add_training_config(TrackingEventBuilder &ev,
       .boolean("config.training.stop_on_nonfinite_loss",
                training.stop_on_nonfinite_loss);
 }
+// How the run started; with init_from, the source checkpoint and its sha256.
+void add_start(TrackingEventBuilder &ev, const TrainingSessionController &session) {
+  using StartKind = TrainingSessionController::StartKind;
+  switch (session.start_kind()) {
+  case StartKind::Fresh:
+    ev.str("start", "fresh");
+    break;
+  case StartKind::Resumed:
+    ev.str("start", "resumed");
+    break;
+  case StartKind::InitFrom:
+    ev.str("start", "init_from")
+        .str("init_from", session.init_from_record().path)
+        .str("init_from_sha256", session.init_from_record().sha256);
+    break;
+  }
+}
 } // namespace
 
 TrackingObserver::TrackingObserver(
@@ -108,6 +125,7 @@ void TrackingObserver::on_training_start(
   if (!parentRunId_.empty()) {
     ev.str("parent_run_id", parentRunId_);
   }
+  add_start(ev, session_);
   ev.str("config_yaml", config_to_yaml(cfg_));
   add_model_config(ev, cfg_.model);
   add_training_config(ev, cfg_.training);
