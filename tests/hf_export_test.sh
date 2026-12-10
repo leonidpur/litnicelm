@@ -123,6 +123,34 @@ EOF
   [ "${PIPESTATUS[0]}" -eq 0 ] || failures=$((failures + 1))
 done
 
+# Card licence: the default front matter is the repository's licence; an
+# export: section replaces it, and license_name/link appear only for "other".
+# front_matter <README> prints the lines between the two "---" markers.
+front_matter() { awk 'NR == 1 && $0 == "---" { on = 1; next } on && $0 == "---" { exit } on' "$1"; }
+check_card() {  # <name> <README> <expected front-matter licence lines>
+  local got
+  got=$(front_matter "$2" | grep -E '^license')
+  if [ "$got" = "$3" ]; then
+    echo "[PASS] card licence: $1"
+  else
+    echo "[FAIL] card licence: $1"
+    echo "  expected: $3"
+    echo "  got:      $got"
+    failures=$((failures + 1))
+  fi
+}
+check_card default "$TMP/export_learned/README.md" "license: other
+license_name: polyform-noncommercial-1.0.0
+license_link: https://github.com/leonidpur/litnicelm/blob/main/LICENSE"
+
+{ cat "$TMP/learned.yaml"; printf 'export:\n  license: "mit"\n'; } > "$TMP/mit.yaml"
+if "$BIN" export --config "$TMP/mit.yaml" --out "$TMP/export_mit" > "$TMP/mit_export.out" 2>&1; then
+  check_card "export.license: mit" "$TMP/export_mit/README.md" "license: mit"
+else
+  echo "[FAIL] mit: export (see $TMP/mit_export.out)"
+  failures=$((failures + 1))
+fi
+
 if [ $failures -eq 0 ]; then
   echo "All export end-to-end tests passed."
   exit 0

@@ -772,6 +772,22 @@ bool map_tracking_fields(const std::string &key, const std::string &value,
   return true;
 }
 
+bool map_export_fields(const std::string &key, const std::string &value, Config &cfg) {
+  if (key == "export.license") {
+    cfg.export_card.license = value;
+    return true;
+  }
+  if (key == "export.license_name") {
+    cfg.export_card.license_name = value;
+    return true;
+  }
+  if (key == "export.license_link") {
+    cfg.export_card.license_link = value;
+    return true;
+  }
+  return false;
+}
+
 bool map_logging_fields(const std::string &key, const std::string &value, Config &cfg) {
   if (key == "logging.show_bpe") {
     cfg.logging.show_bpe = parse_bool_or_throw(value, key);
@@ -884,7 +900,8 @@ void map_config_entries(const std::vector<YamlEntry> &raw_entries, Config &cfg) 
         map_training_fields(entry.key, entry.value, cfg) ||
         map_inference_fields(entry.key, entry.value, cfg) ||
         map_logging_fields(entry.key, entry.value, cfg) ||
-        map_tracking_fields(entry.key, entry.value, cfg);
+        map_tracking_fields(entry.key, entry.value, cfg) ||
+        map_export_fields(entry.key, entry.value, cfg);
 
     if (!mapped) {
       throw std::runtime_error("Config::load_from_file: unknown key at line " +

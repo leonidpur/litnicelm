@@ -36,6 +36,7 @@ int main(int argc, char **argv) {
       cfg.inference.kv_cache = false;
       cfg.model.activation = "gelu_tanh";
       cfg.training.init_from = "/tmp/source.ckpt";
+      cfg.export_card = {"other", "my-licence-1.0", "https://example.org/LICENSE"};
       cfg.tracking.options = {{"runs.dir", "runs"},
                               {"journal.path", "journal/x.txt"}};
       const std::string first = config_to_yaml(cfg);

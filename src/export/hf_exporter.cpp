@@ -32,7 +32,6 @@ namespace {
 
 // DefaultCpuBackend and the CUDA layernorm kernels use this epsilon.
 constexpr float kLayerNormEpsilon = 1e-5f;
-constexpr const char *kLicense = "apache-2.0";  // the repository's LICENSE
 
 // ---------------------------------------------------------------------------
 // Loading: the checkpoint's parameters on the in-process CPU backend.
@@ -220,10 +219,15 @@ void copy_tokenizer_files(const Config &cfg, const fs::path &out) {
 // file name.
 // ---------------------------------------------------------------------------
 
-std::string card_header(const std::string &name) {
+std::string card_header(const std::string &name, const ExportConfig &ex) {
   std::ostringstream c;
   c << "---\n"
-    << "license: " << kLicense << "\n"
+    << "license: " << ex.license << "\n";
+  if (ex.license == "other") {
+    c << "license_name: " << ex.license_name << "\n"
+      << "license_link: " << ex.license_link << "\n";
+  }
+  c
     << "library_name: litnicelm\n"
     << "tags:\n  - litnicelm\n  - causal-lm\n  - text-generation\n"
     << "---\n\n"
@@ -306,7 +310,7 @@ std::string card_files(const Config &cfg) {
 
 std::string model_card(const Config &run_cfg, const LoadedCheckpoint &model,
                        const std::string &name) {
-  return card_header(name) + card_architecture(model.cfg()) +
+  return card_header(name, run_cfg.export_card) + card_architecture(model.cfg()) +
          card_training(run_cfg, model) + card_files(model.cfg());
 }
 

@@ -204,6 +204,21 @@ struct TrackingConfig {
   std::vector<std::pair<std::string, std::string>> options;
 };
 
+// Model-card settings for `litnicelm export` (YAML section `export:`). The
+// defaults are the repository's licence. license_name and license_link are
+// written to the card only when license is "other", as Hugging Face expects.
+struct ExportConfig {
+  std::string license = "other";
+  std::string license_name = "polyform-noncommercial-1.0.0";
+  std::string license_link = "https://github.com/leonidpur/litnicelm/blob/main/LICENSE";
+
+  bool is_default() const {
+    const ExportConfig d{};
+    return license == d.license && license_name == d.license_name &&
+           license_link == d.license_link;
+  }
+};
+
 struct Command;
 
 // The precision preset (top-level config key `precision`); the dtypes it
@@ -230,6 +245,7 @@ struct Config {
   LoggingConfig logging;
   ReportingConfig reporting;
   TrackingConfig tracking;
+  ExportConfig export_card;
 
   static Config load_from_file(const std::string &path);
   void apply_env_overrides(const std::string &prefix);

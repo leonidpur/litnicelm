@@ -247,5 +247,13 @@ std::string config_to_yaml(const Config &cfg) {
       y << "  " << key << ": " << quoted(value) << "\n";
     }
   }
+
+  const ExportConfig &ex = cfg.export_card;
+  if (!ex.is_default()) {
+    y << "\nexport:\n"
+      << "  license: " << quoted(ex.license) << "\n"
+      << "  license_name: " << quoted(ex.license_name) << "\n"
+      << "  license_link: " << quoted(ex.license_link) << "\n";
+  }
   return y.str();
 }
