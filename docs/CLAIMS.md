@@ -1071,3 +1071,58 @@ These entries back [REASONING_WORLD.md](REASONING_WORLD.md).
   ```bash
   bash $R/step6_logs/fluency_step6.sh
   ```
+
+## C31: The base model scores 0% zero-shot on the reasoning test sets
+
+- **Claim:** tsfull (C19), given the same prompts as C26-C29 with greedy
+  decoding, gives no parseable answer on any of the five test sets (10,000
+  items; 100% unparseable): it continues as a story ("I found it!", "I have
+  the ball."). With the template probe (the next word after "A: So the
+  <object> is in the" / "A: So <person> is in the" / "A: So"), it scores
+  23.8% on test_in, 20.0% on test_deep and 21.5% on test_noise, below chance
+  (31.5%, 27.2%, 28.6%); 0.0% on "Who has".
+- **Conditions:** Shared conditions C25-C30; config
+  `conf/local/tinystories/tsfull_..._max_fused.yaml` (`bf16_mixed`); scorer
+  eval.py as at 4a3f172 (results record scorer_commit dbe2b53).
+- **Standard:** As C26; template chance as C29.
+- **Evidence:** `$E/tsfull/results.json`, `$E/tsfull_template/results.json`,
+  `/mnt/ext_ssd/litnicelm/responses/tsfull-vs-ft-e10_20261209-223043.md`.
+- **Reproduce:**
+
+  ```bash
+  python3 tools/reasoning_world/eval.py --config conf/local/tinystories/tsfull_spm4096_seq512_l8_d512_b16x4_rope_val_cosine_e1_16mix_max_fused.yaml \
+    --tests $D/test_in.jsonl $D/test_deep.jsonl $D/test_names.jsonl $D/test_noise.jsonl $D/test_crosstalk.jsonl --out $E/tsfull
+  python3 tools/reasoning_world/eval.py --config <same> --prefill template \
+    --tests $D/test_in.jsonl $D/test_deep.jsonl $D/test_noise.jsonl --out $E/tsfull_template
+  ```
+
+## C32: The reasoning fine-tune's export; FP32 greedy matches PyTorch; card samples
+
+- **Claim:** `litnicelm export` of `ft_lr1e-4_e3.ckpt` gives
+  `model.safetensors` sha256
+  `cfd324c1a30c5edf50655b8d4596898280b12fe0e9ed1a3f4be31895696b0354`
+  (29,414,400 F32 parameters; the same bytes as the C30 export). For the
+  card's reasoning prompt (test_in-00007) and "Once upon a time", 200 greedy
+  tokens each, `litnicelm infer --temp 0` in FP32 and the PyTorch reference
+  in FP32 produce identical text (2 of 2); the smallest top-1 minus top-2
+  probability margin is 0.00012. The card's answer and story sample are
+  these outputs (cut at the first `<|endoftext|>`).
+- **Conditions:** LitniceLM FP32 from `$V/ft_lr1e-4_e3_fp32_infer.yaml`
+  (`ft_lr1e-4.yaml` with `precision: fp32`, `preset: portable_fused`, the
+  epoch-3 checkpoint). Prompt ids from `litnicelm encode`; PyTorch ids
+  decoded with the `spm.vocab` piece table; TF32 off. Build of ece582f.
+- **Standard:** Token-by-token text comparison, as C21.
+- **Evidence:** `$V = $R/hf_verification_20261210/`, `$X = $R/hf_ft_lr1e-4_e3_20261210/` (the export)
+  (`greedy_parity_fp32.json`, `.log`, `prompt_{1,2}.{txt,bin}`),
+  `/mnt/ext_ssd/litnicelm/reasoning/hf_verify_export_20261210.txt`,
+  `/mnt/ext_ssd/litnicelm/reasoning/hf_card_20261210/upload_files_sha256.txt`.
+- **Reproduce:**
+
+  ```bash
+  ./build/litnicelm export --config conf/local/reasoning/ft_lr1e-4.yaml --checkpoint $R/checkpoints/ft_lr1e-4_e3.ckpt --out $X
+  .venv/bin/python tools/hf_upload/verify_export.py $X
+  for i in 1 2; do ./build/litnicelm encode --config $V/encode_prompt_$i.yaml; done
+  .venv/bin/python -I $V/greedy_parity.py $X $V/ft_lr1e-4_e3_fp32_infer.yaml \
+    $LITNICELM_WORK_ROOT/tinystories/tinystories-v2-spm4096/spm.vocab $V/greedy_parity_fp32.json 200 \
+    "$V/prompt_1.bin:$(cat $V/prompt_1.txt)" "$V/prompt_2.bin:Once upon a time"
+  ```
