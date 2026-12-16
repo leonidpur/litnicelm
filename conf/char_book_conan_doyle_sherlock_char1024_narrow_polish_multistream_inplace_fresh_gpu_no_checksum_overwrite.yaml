@@ -46,8 +46,6 @@ training:
   beta2: 0.95
   eps: 0.00000001
   weight_decay: 0.0
-  incremental: false
-  dry_run: false
   num_epochs_train: 120
   num_epochs_dry_run: 1
   save_interval_epochs: 1
@@ -107,9 +105,11 @@ training:
     bk_attn_dbqkv: false
 
 paths:
-  model_file_latest: "${LITNICELM_WORK_ROOT}/doyle/checkpoints/conan-doyle-sherlock-char1024-narrow-polish-multistream-inplace-fresh-gpu_latest.ckpt"
-  model_file_best: "${LITNICELM_WORK_ROOT}/doyle/checkpoints/conan-doyle-sherlock-char1024-narrow-polish-multistream-inplace-fresh-gpu_best.ckpt"
   journal_file: "${LITNICELM_WORK_ROOT}/doyle/conan-doyle-sherlock-char1024-narrow-polish-multistream-inplace-fresh-gpu_journal.txt"
+
+checkpoint:
+  latest: "${LITNICELM_WORK_ROOT}/doyle/checkpoints/conan-doyle-sherlock-char1024-narrow-polish-multistream-inplace-fresh-gpu_latest.ckpt"
+  best: "${LITNICELM_WORK_ROOT}/doyle/checkpoints/conan-doyle-sherlock-char1024-narrow-polish-multistream-inplace-fresh-gpu_best.ckpt"
 
 inference:
   prompt: "Mr. Sherlock Holmes sat at the breakfast table."

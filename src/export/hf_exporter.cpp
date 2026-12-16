@@ -321,7 +321,7 @@ int HfExporter::run(const Config &cfg, const HfExportOptions &options) {
     throw std::runtime_error("export: --out <dir> is required");
   }
   const std::string checkpoint = options.checkpoint_path.empty()
-                                     ? cfg.paths.model_file_best
+                                     ? cfg.checkpoint.best
                                      : options.checkpoint_path;
   logger().log(export_events::kExportStart, checkpoint + " -> " + options.out_dir);
   const LoadedCheckpoint model(cfg, checkpoint);

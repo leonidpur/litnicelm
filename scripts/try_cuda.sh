@@ -119,8 +119,6 @@ training:
   beta2: 0.999
   eps: 0.00000001
   weight_decay: 0.01
-  incremental: false
-  dry_run: false
   num_epochs_train: 1
   num_epochs_dry_run: 1
   save_interval_epochs: 1
@@ -135,9 +133,10 @@ training:
   stop_on_nonfinite_loss: true
 
 paths:
-  model_file_latest: "checkpoints/local/abc_cuda_latest.ckpt"
-  model_file_best: "checkpoints/local/abc_cuda_best.ckpt"
   journal_file: "journal/local/abc_cuda_journal.txt"
+checkpoint:
+  latest: "checkpoints/local/abc_cuda_latest.ckpt"
+  best: "checkpoints/local/abc_cuda_best.ckpt"
 
 inference:
   prompt: ""
@@ -183,7 +182,7 @@ echo "==> Tokenizing corpus"
 ./build/litnicelm encode --config "$config"
 
 echo "==> Training one short CUDA/cuBLAS epoch"
-./build/litnicelm train --config "$config" --incremental=false --epochs 1
+./build/litnicelm train fresh_overwrite --config "$config" --epochs 1
 
 echo "==> Running inference"
 ./build/litnicelm infer --config "$config" --prompt "a b c " --max_new 32

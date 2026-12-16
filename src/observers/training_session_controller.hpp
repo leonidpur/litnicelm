@@ -13,6 +13,7 @@
 #include "convergence_monitor.hpp"
 #include "learning_rate_schedule.hpp"
 #include "reporters.hpp"
+#include "train_mode_policy.hpp"
 #include "training_plan.hpp"
 #include "training_observer.hpp"
 
@@ -29,7 +30,9 @@ class ProfilingObserver;
 
 class TrainingSessionController : public ITrainingObserver {
 public:
-  // algo must outlive the controller (it lives next to the backend).
+  // algo must outlive the controller (it lives next to the backend). Checks
+  // the train mode's preconditions first (TrainModePolicy) and throws
+  // CheckpointError when one fails, before anything is loaded or written.
   TrainingSessionController(const Config &cfg, const Command &cmd,
                             const ModelAlgoFactory &algo,
                             ReportRenderer &report_renderer);
@@ -56,6 +59,7 @@ public:
                        float train_loss) const;
   std::string early_stop_message() const;
   bool is_dry_run() const { return training_plan_.dry_run(); }
+  TrainMode train_mode() const { return training_plan_.mode; }
   bool should_stop() const { return convergence_monitor_.should_stop(); }
   bool has_best() const { return convergence_monitor_.has_best(); }
   float best_loss() const { return convergence_monitor_.best_loss(); }
@@ -84,20 +88,23 @@ public:
 
   // How restore_or_initialize started the run.
   enum class StartKind { Fresh, Resumed, InitFrom };
-  // Resumes from the latest checkpoint (incremental), else starts from
-  // training.init_from's weights, else initializes parameters; optimizer
-  // state is fresh unless resumed. Returns the position training starts
-  // from. Throws CheckpointError when init_from is refused, and when it is
-  // set while this run's own latest checkpoint exists but fails to resume.
+  // Starts the run as its train mode says, with no fallback: random weights
+  // (fresh_*, dry_run), checkpoint.latest (resume, resave_resume) or
+  // checkpoint.source's weights (init_from_*, resave_init_from); optimizer
+  // state, step and epoch are fresh unless resumed. The overwrite modes then
+  // delete the run's old latest and best. Returns the position training
+  // starts from. Throws CheckpointError when the checkpoint cannot be
+  // loaded or init_from is refused.
   TrainingPosition restore_or_initialize(TensorStore &tensor_store,
                                         DeviceBackend &device_backend,
                                         const ArenaView &data_arena,
                                         const AdamStateView &adam_state,
                                         uint64_t batches_per_epoch);
-  // --resave_checkpoint: whether this run only resaves the restored state.
+  // resave_resume, resave_init_from: whether this run only resaves the
+  // loaded state.
   bool resave_requested() const { return training_plan_.resave(); }
-  // Writes the state restore_or_initialize restored (resumed, or initialized
-  // from init_from) to the --resave_checkpoint path; throws otherwise.
+  // Writes the state restore_or_initialize loaded, with its run sidecar, to
+  // the --resave path.
   void resave_checkpoint(const TrainingPosition &training_position,
                          DeviceBackend &device_backend,
                          const ArenaView &data_arena,
@@ -139,12 +146,19 @@ private:
   void log_training_end(const TrainingPosition &training_position,
                         bool plan_done, bool monitor_stop,
                         bool observer_stop, bool stop_requested) const;
-  bool resume_from_latest(TrainingPosition &training_position,
+  // Random weights, zero optimizer state.
+  void initialize_fresh(TensorStore &tensor_store, DeviceBackend &device_backend,
+                        const AdamStateView &adam_state);
+  // Loads checkpoint.latest and its lineage; throws CheckpointError when it
+  // cannot.
+  void resume_from_latest(TrainingPosition &training_position,
                           DeviceBackend &device_backend,
                           const ArenaView &data_arena,
                           const AdamStateView &adam_state,
                           uint64_t steps_per_epoch);
-  // Starts from training.init_from: weights loaded, optimizer state fresh.
+  // The overwrite modes: deletes the run's old latest and best.
+  void replace_run_files() const;
+  // Starts from checkpoint.source: weights loaded, optimizer state fresh.
   void initialize_from_checkpoint(TrainingPosition &training_position,
                                   DeviceBackend &device_backend,
                                   const ArenaView &data_arena,
@@ -160,6 +174,7 @@ private:
   CheckpointStore checkpoint_store_;
   CheckpointPolicy checkpoint_policy_;
   CheckpointInitializer checkpoint_initializer_;
+  TrainModePolicy train_mode_policy_;
   // restore_or_initialize resumed from a checkpoint.
   bool resumed_ = false;
   StartKind start_kind_ = StartKind::Fresh;

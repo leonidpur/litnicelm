@@ -166,8 +166,6 @@ std::string config_to_yaml(const Config &cfg) {
     << "  beta2: " << format_utils::float_text(t.beta2) << "\n"
     << "  eps: " << format_utils::float_text(t.eps) << "\n"
     << "  weight_decay: " << format_utils::float_text(t.weight_decay) << "\n"
-    << "  incremental: " << boolean(t.incremental) << "\n"
-    << "  dry_run: " << boolean(t.dry_run) << "\n"
     << "  num_epochs_train: " << t.num_epochs_train << "\n"
     << "  num_epochs_dry_run: " << t.num_epochs_dry_run << "\n"
     << "  save_interval_epochs: " << t.save_interval_epochs << "\n"
@@ -187,9 +185,6 @@ std::string config_to_yaml(const Config &cfg) {
     << "  warmup_steps: " << t.warmup_steps << "\n"
     << "  min_lr_ratio: " << format_utils::float_text(t.min_lr_ratio) << "\n"
     << "  batches_per_step: " << t.batches_per_step << "\n";
-  if (!t.init_from.empty()) {
-    y << "  init_from: " << quoted(t.init_from) << "\n";
-  }
   y << "  diagnostics:\n";
 #define LITNICE_DUMP_DIAGNOSTIC(name) \
   y << "    " #name ": " << boolean(t.diagnostics.name) << "\n";
@@ -198,9 +193,14 @@ std::string config_to_yaml(const Config &cfg) {
   y << "\n";
 
   y << "paths:\n"
-    << "  model_file_latest: " << quoted(cfg.paths.model_file_latest) << "\n"
-    << "  model_file_best: " << quoted(cfg.paths.model_file_best) << "\n"
     << "  journal_file: " << quoted(cfg.paths.journal_file) << "\n\n";
+
+  y << "checkpoint:\n";
+  if (!cfg.checkpoint.source.empty()) {
+    y << "  source: " << quoted(cfg.checkpoint.source) << "\n";
+  }
+  y << "  latest: " << quoted(cfg.checkpoint.latest) << "\n"
+    << "  best: " << quoted(cfg.checkpoint.best) << "\n\n";
 
   y << "inference:\n"
     << "  prompt: " << quoted(cfg.inference.prompt) << "\n"

@@ -118,7 +118,7 @@ cmake -S . -B build
 cmake --build build -j
 ./build/litnicelm tokenizer_training --config conf/char_book_abcdef_cpu.yaml
 ./build/litnicelm encode --config conf/char_book_abcdef_cpu.yaml
-./build/litnicelm train --config conf/char_book_abcdef_cpu.yaml --incremental=false
+./build/litnicelm train fresh_new --config conf/char_book_abcdef_cpu.yaml
 ./build/litnicelm infer --config conf/char_book_abcdef_cpu.yaml --prompt "a b c "
 ```
 
@@ -127,14 +127,14 @@ Manual CUDA/cuBLAS run using the public CUDA config:
 ```bash
 cmake -S . -B build
 cmake --build build -j
-./build/litnicelm train --config conf/char_book_abcdef_cuda.yaml --incremental=false
+./build/litnicelm train fresh_new --config conf/char_book_abcdef_cuda.yaml
 ./build/litnicelm infer --config conf/char_book_abcdef_cuda.yaml --prompt "a b c "
 ```
 
 For the larger Doyle experiment:
 
 ```bash
-./build/litnicelm train --config conf/char_book_conan_doyle_sherlock_char1024_narrow_polish_multistream_inplace_fresh_gpu_no_checksum_overwrite.yaml
+./build/litnicelm train fresh_new --config conf/char_book_conan_doyle_sherlock_char1024_narrow_polish_multistream_inplace_fresh_gpu_no_checksum_overwrite.yaml
 ```
 
 ## CLI
@@ -145,29 +145,40 @@ Show help:
 ./build/litnicelm --help
 ```
 
-Train:
+Train. The mode is required and comes right after `train`; no mode falls
+back to another, so a mode that cannot do what it says exits with an error:
 
 ```bash
-./build/litnicelm train --config <config.yaml> [train_seq_len] [batch_size]
+./build/litnicelm train <mode> --config <config.yaml> [train_seq_len] [batch_size]
 ```
+
+| Mode | Starts from | Exits if |
+|---|---|---|
+| `fresh_new` | random weights | `checkpoint.latest` or `checkpoint.best` exists |
+| `fresh_overwrite` | random weights, replacing this run's latest and best | they belong to another run (their `.run` sidecar) |
+| `resume` | `checkpoint.latest` (weights, AdamW, step, epoch, convergence) | it is missing or unreadable; `checkpoint.source` differs from its lineage |
+| `init_from_new` | `checkpoint.source`'s weights, fresh AdamW, step 0 | the source is refused (missing, no `.tokfp`, this run's own file, model or tokenizer mismatch); latest or best exists |
+| `init_from_overwrite` | as `init_from_new`, replacing this run's latest and best | the source is refused; they belong to another run |
+| `dry_run` | random weights, `training.num_epochs_dry_run` epochs | `checkpoint.source` is set; writes no checkpoint |
+
+`resave_resume` and `resave_init_from` (with `--resave <path>`) load as
+`resume` and `init_from_*` do, write that state to `<path>` and train
+nothing; the end-to-end tests use them to check what a mode loaded.
+
+A run's name is its config file's stem. Every checkpoint save writes a
+`<checkpoint>.run` sidecar with the run name and, after `init_from_*`, the
+lineage (source path, sha256 and run name, then the source's own lineage),
+carried forward by every later save.
 
 Useful train flags:
 
 ```bash
---epochs N
+--epochs N             # overrides the epoch count of the mode that runs
 --stop_after_epoch N   # stop after epoch N; the LR schedule still spans --epochs
---incremental
---no-incremental
 --epoch_report_every N
 --probe embeddings,output_head,loss,backward,attention,ffn,layernorm
 --do-probe
 --logit
-```
-
-Dry run:
-
-```bash
-./build/litnicelm dry_run --config <config.yaml>
 ```
 
 Export a trained model as a Hugging Face model directory (model.safetensors
@@ -354,7 +365,8 @@ the corresponding plugin was built and the config points at the right `.so`.
 ## Workflow Targets
 
 CMake also defines convenience targets that run the executable with
-`WORKFLOW_CONFIG`:
+`WORKFLOW_CONFIG` (`train` runs `train ${WORKFLOW_TRAIN_MODE}`, default
+`fresh_new`; `-DWORKFLOW_TRAIN_MODE=resume` to continue):
 
 ```bash
 cmake --build build --target tokenizer_training

@@ -66,8 +66,6 @@ training:
   beta2: 0.999
   eps: 0.00000001
   weight_decay: 0.0
-  incremental: false
-  dry_run: false
   num_epochs_train: 1
   num_epochs_dry_run: 1
   save_interval_epochs: 1
@@ -81,9 +79,10 @@ training:
   min_epochs: 0
   stop_on_nonfinite_loss: true
 paths:
-  model_file_latest: "$TMP/${pos}_latest.ckpt"
-  model_file_best: "$TMP/${pos}_best.ckpt"
   journal_file: "$TMP/${pos}_journal.txt"
+checkpoint:
+  latest: "$TMP/${pos}_latest.ckpt"
+  best: "$TMP/${pos}_best.ckpt"
 inference:
   prompt: "the "
   max_new: 8
@@ -108,7 +107,7 @@ EOF
       exit 1
     fi
   fi
-  if ! "$BIN" train --config "$TMP/$pos.yaml" > "$TMP/${pos}_train.out" 2>&1; then
+  if ! "$BIN" train fresh_new --config "$TMP/$pos.yaml" > "$TMP/${pos}_train.out" 2>&1; then
     echo "[FAIL] $pos: training (see $TMP/${pos}_train.out)"
     failures=$((failures + 1))
     continue

@@ -29,7 +29,6 @@ int CommandExecutor::run(const Command &cmd, const Config &cfg) {
                                 cmd.batch_stop);
   case Command::Target::EXPORT:
     return HfExporter::run(cfg, {cmd.export_out_dir, cmd.export_checkpoint});
-  case Command::Target::DRY_RUN:
   case Command::Target::TRAIN:
     return Trainer::train_entry_point(cfg, cmd);
   case Command::Target::LIST_VARIANTS:

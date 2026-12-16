@@ -14,6 +14,7 @@
 #include "report_renderer.hpp"
 
 #include "tensor_store.hpp"
+#include <train_mode.hpp>
 
 #include <cmath>
 #include <iomanip>
@@ -43,7 +44,19 @@ TrainingSessionController::TrainingSessionController(const Config &cfg,
       convergence_monitor_(cfg),
       checkpoint_store_(cfg, algo, reporters_),
       checkpoint_policy_(cfg, training_plan_.mode),
-      checkpoint_initializer_(cfg, algo) {
+      checkpoint_initializer_(cfg, algo),
+      train_mode_policy_(cfg, training_plan_.mode,
+                         RunSidecar::run_name_of_config(cmd.config_path), cmd.resave_path,
+                         checkpoint_initializer_) {
+  // Before any observer or sink starts: a refused mode leaves nothing behind.
+  train_mode_policy_.check();
+  const std::string run_name = RunSidecar::run_name_of_config(cmd.config_path);
+  checkpoint_store_.set_run_record(RunSidecar::for_this_process(run_name));
+  logger().log(observers_events::kTrainMode,
+               train_mode::name(training_plan_.mode) + " (run " + run_name + ")",
+               LogFields()
+                   .str("mode", train_mode::name(training_plan_.mode))
+                   .str("run_name", run_name));
   add_observer(std::make_unique<TrackingObserver>(cfg, cmd, *this));
   add_observer(
       std::make_unique<ReportingObserver>(report_renderer, cmd.runtime_flags.probe));
@@ -208,34 +221,39 @@ TrainingPosition TrainingSessionController::restore_or_initialize(
   // Before resuming, which restores the saved convergence state.
   convergence_monitor_.reset();
   TrainingPosition training_position{};
-  const bool resumed = resume_from_latest(training_position, device_backend,
-                                          data_arena, adam_state,
-                                          steps_per_epoch(batches_per_epoch));
-  resumed_ = resumed;
-  start_kind_ = resumed ? StartKind::Resumed : StartKind::Fresh;
-  if (resumed) {
-    if (checkpoint_initializer_.enabled()) {
-      logger().log(observers_events::kInitFromSkippedResumed,
-                   checkpoint_initializer_.source() + " (resumed " +
-                       checkpoint_store_.latest_path() + ")",
-                   LogFields()
-                       .str("init_from", checkpoint_initializer_.source())
-                       .str("resumed", checkpoint_store_.latest_path()));
-    }
-    if (convergence_monitor_.should_stop()) {
-      convergence_monitor_.clear_persisted_stop_for_resume();
-    }
-  } else if (checkpoint_initializer_.enabled()) {
+  const TrainMode mode = training_plan_.mode;
+  if (train_mode::loads_latest(mode)) {
+    resume_from_latest(training_position, device_backend, data_arena, adam_state,
+                       steps_per_epoch(batches_per_epoch));
+  } else if (train_mode::loads_source(mode)) {
     initialize_from_checkpoint(training_position, device_backend, data_arena,
                                adam_state);
   } else {
-    tensor_store.initialize_parameters_deterministic(device_backend);
-    training_position.optimizer_steps = 0;
-    training_position.epoch = 0;
-    zero_buffer(device_backend, adam_state.base, adam_state.bytes);
-    logger().log(observers_events::kFreshInitialization);
+    initialize_fresh(tensor_store, device_backend, adam_state);
+  }
+  if (train_mode::overwrites(mode)) {
+    replace_run_files();
   }
   return training_position;
+}
+
+void TrainingSessionController::initialize_fresh(TensorStore &tensor_store,
+                                                 DeviceBackend &device_backend,
+                                                 const AdamStateView &adam_state) {
+  tensor_store.initialize_parameters_deterministic(device_backend);
+  zero_buffer(device_backend, adam_state.base, adam_state.bytes);
+  start_kind_ = StartKind::Fresh;
+  logger().log(observers_events::kFreshInitialization);
+}
+
+void TrainingSessionController::replace_run_files() const {
+  const std::vector<std::string> removed = checkpoint_store_.remove_run_files();
+  std::string list;
+  for (const std::string &path : removed) {
+    list += (list.empty() ? "" : ", ") + path;
+  }
+  logger().log(observers_events::kRunFilesRemoved, removed.empty() ? "nothing" : list,
+               LogFields().u64("files", removed.size()));
 }
 
 void TrainingSessionController::initialize_from_checkpoint(
@@ -243,13 +261,6 @@ void TrainingSessionController::initialize_from_checkpoint(
     const ArenaView &data_arena, const AdamStateView &adam_state) {
   const std::string &source = checkpoint_initializer_.source();
   try {
-    // A staged run whose own checkpoint will not load must not silently
-    // restart from the source.
-    if (cfg_.training.incremental && checkpoint_store_.latest_exists()) {
-      throw CheckpointError("init_from " + source + " refused: this run's own latest checkpoint " +
-                            checkpoint_store_.latest_path() +
-                            " exists but could not be resumed");
-    }
     init_from_record_ = checkpoint_initializer_.apply(device_backend, data_arena, adam_state);
   } catch (const CheckpointError &e) {
     logger().log(observers_events::kInitFromRefused, e.what(),
@@ -265,34 +276,38 @@ void TrainingSessionController::initialize_from_checkpoint(
                LogFields()
                    .str("init_from", init_from_record_.path)
                    .str("sha256", init_from_record_.sha256));
+  // The source is the parent; its own lineage follows.
+  const RunSidecarRead parent = RunSidecar::read(source);
+  RunRecord record = checkpoint_store_.run_record();
+  record.lineage = {{init_from_record_.path, init_from_record_.sha256,
+                     parent.ok ? parent.record.run_name : ""}};
+  if (parent.ok) {
+    record.lineage.insert(record.lineage.end(), parent.record.lineage.begin(),
+                          parent.record.lineage.end());
+  }
+  logger().log(observers_events::kLineage, RunSidecar::lineage_text(record.lineage),
+               LogFields().u64("depth", record.lineage.size()));
+  checkpoint_store_.set_run_record(std::move(record));
 }
 
-bool TrainingSessionController::resume_from_latest(
+void TrainingSessionController::resume_from_latest(
     TrainingPosition &training_position, DeviceBackend &device_backend,
     const ArenaView &data_arena, const AdamStateView &adam_state,
     uint64_t steps_per_epoch) {
-  if (!cfg_.training.incremental) {
-    return false;
-  }
-
-  if (!checkpoint_store_.latest_exists()) {
-    logger().log(observers_events::kCheckpointNotFound,
-                 checkpoint_store_.latest_path() + ". Starting fresh.");
-    return false;
-  }
-
-  logger().log(observers_events::kResumeStart, checkpoint_store_.latest_path() + "...");
+  const std::string &latest = checkpoint_store_.latest_path();
+  logger().log(observers_events::kResumeStart, latest + "...");
 
   const CheckpointLoad loaded =
       checkpoint_store_.load_latest(device_backend, data_arena, adam_state);
   if (!loaded.ok) {
-    logger().log(observers_events::kResumeFailed,
-                 loaded.error +
-                     "\n[TrainingSessionController] Falling back to fresh initialization.");
-    return false;
+    throw CheckpointError("train " + train_mode::name(training_plan_.mode) +
+                          ": cannot resume " + latest + ": " + loaded.error +
+                          " (there is no fallback to a fresh start)");
   }
   training_position = loaded.position;
   convergence_monitor_.restore(loaded.convergence, training_position.epoch);
+  resumed_ = true;
+  start_kind_ = StartKind::Resumed;
   const uint64_t total_steps =
       steps_per_epoch * static_cast<uint64_t>(training_plan_.last_epoch);
   logger().log(observers_events::kResumeSucceeded,
@@ -303,18 +318,27 @@ bool TrainingSessionController::resume_from_latest(
                LogFields()
                    .u64("step", training_position.optimizer_steps)
                    .u64("epoch", training_position.epoch));
-  return true;
+  if (convergence_monitor_.should_stop()) {
+    convergence_monitor_.clear_persisted_stop_for_resume();
+  }
+  // The lineage is carried forward unchanged; this run's name owns the
+  // files it writes.
+  const RunSidecarRead sidecar = RunSidecar::read(latest);
+  RunRecord record = checkpoint_store_.run_record();
+  if (sidecar.ok) {
+    record.lineage = sidecar.record.lineage;
+  }
+  logger().log(observers_events::kLineage,
+               latest + ": " +
+                   (sidecar.ok ? RunSidecar::lineage_text(record.lineage)
+                               : "unknown (" + sidecar.error + ")"),
+               LogFields().u64("depth", record.lineage.size()));
+  checkpoint_store_.set_run_record(std::move(record));
 }
 
 void TrainingSessionController::resave_checkpoint(
     const TrainingPosition &training_position, DeviceBackend &device_backend,
     const ArenaView &data_arena, const AdamStateView &adam_state) const {
-  if (start_kind_ == StartKind::Fresh) {
-    throw std::runtime_error(
-        "--resave_checkpoint needs a checkpoint to resume or training.init_from: " +
-        checkpoint_store_.latest_path() +
-        " was not loaded (missing, unreadable, or --incremental=false)");
-  }
   checkpoint_store_.save_to(training_plan_.resave_path, device_backend,
                             data_arena, adam_state, training_position,
                             convergence_monitor_.state());

@@ -5,6 +5,17 @@ here. Each entry records its conditions, verification basis, evidence, and a
 reproduction command. Speed and memory entries (C6-C10) come from one
 locked-clock publication run; each lists its evidence.
 
+**Command syntax (2026-12-16).** The reproduce commands and config keys below
+are written in the current syntax: `litnicelm train <mode>` with an explicit
+train mode, `train dry_run`, and the `checkpoint:` section
+(`checkpoint.source`, `checkpoint.latest`, `checkpoint.best`). The results
+were recorded with the earlier syntax: `litnicelm train --config <cfg>` with
+`training.incremental` or `--incremental=…` (resume when a latest checkpoint
+existed, else start fresh), the `dry_run` command, `training.init_from`, and
+`paths.model_file_latest` / `paths.model_file_best`. A recorded fresh run
+corresponds to `train fresh_new`, a recorded resume to `train resume`, and a
+recorded `training.init_from` start to `train init_from_new`.
+
 ## C1: Independent C++/CUDA engine with pluggable backends
 
 - **Claim:** LitniceLM implements training and inference in its own C++17
@@ -406,8 +417,9 @@ The repository's main branch now holds v2 (C19-C21).
 
 ## C16: Config paths relative to a required work root
 
-- **Claim:** In the config path keys (`paths.model_file_latest`,
-  `paths.model_file_best`, `paths.journal_file`, `tokenizer.training_corpus`,
+- **Claim:** In the config path keys (`checkpoint.source`,
+  `checkpoint.latest`, `checkpoint.best` (recorded as `paths.model_file_latest`
+  and `paths.model_file_best`), `paths.journal_file`, `tokenizer.training_corpus`,
   `tokenizer.artifacts_dir`, `tokenizer.bpe_vocab_file`,
   `tokenizer.bpe_merges_file`, `tokenization.input_corpus`,
   `tokenization.output_binary`, `tracking.tensorboard.dir`,
@@ -607,7 +619,7 @@ These entries back the v2 model card on the main branch of
 - **Reproduce:**
 
   ```bash
-  ./build/litnicelm train --config $F
+  ./build/litnicelm train fresh_new --config $F
   ./build/litnicelm export --config $F --out $X
   .venv/bin/python tools/hf_upload/verify_export.py $X
   ```
@@ -869,7 +881,8 @@ These entries back [REASONING_WORLD.md](REASONING_WORLD.md).
     epoch 10 is the designated baseline.
   - **scratch_mixed:** `scratch_mixed.yaml`; the same settings on
     `mixed_train.bin` (702 steps per epoch); epoch 3 selected.
-  - **ft_lr1e-4:** `ft_lr1e-4.yaml`; `training.init_from` = tsfull's best
+  - **ft_lr1e-4:** `ft_lr1e-4.yaml`; `checkpoint.source` (recorded as
+    `training.init_from`) = tsfull's best
     checkpoint (sha256 `04a549e2…e1fff83`, logged at the run start); LR
     1e-4, 100 warm-up steps, 10 epochs of 702 steps on `mixed_train.bin`;
     epoch 3 selected.

@@ -83,10 +83,10 @@ int main(int argc, char **argv) {
   try {
     setenv(PathExpander::kVariable, root.c_str(), 1);
     const Config cfg = Config::load_from_file(with_var);
-    expect(under(cfg.paths.model_file_latest, root) &&
-               under(cfg.paths.model_file_best, root) &&
+    expect(under(cfg.checkpoint.latest, root) &&
+               under(cfg.checkpoint.best, root) &&
                under(cfg.paths.journal_file, root),
-           "paths.* expand under the root from the environment");
+           "checkpoint.* and paths.* expand under the root from the environment");
     expect(under(cfg.tokenizer.bpe_corpus_file, root) &&
                under(cfg.tokenizer.bpe_artifacts_dir, root),
            "tokenizer.training_corpus and artifacts_dir expand");

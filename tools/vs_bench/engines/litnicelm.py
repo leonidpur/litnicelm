@@ -28,7 +28,6 @@ NATIVE_CONFIG = MappingProxyType(
         "arena_alignment": 64,
         "max_steps": 1,
         "memory.alignment_bytes": 64,
-        "training.incremental": False,
         "training.diagnostics": "all disabled",
         "reporting.verbose_init": True,
     }
@@ -195,6 +194,7 @@ class LitniceLMEngine(Engine):
             )
             command = [
                 str(self.binary),
+                "train",
                 "dry_run",
                 "--config",
                 str(config),
@@ -444,13 +444,13 @@ class LitniceLMEngine(Engine):
                 "profile_backend_steps",
                 spec.litnicelm.profile_optimizer_steps,
             )
-        paths = {
-            "model_file_latest": workdir / "latest.ckpt",
-            "model_file_best": workdir / "best.ckpt",
-            "journal_file": workdir / "journal.txt",
+        text = _set_key(text, "paths", "journal_file", workdir / "journal.txt")
+        checkpoints = {
+            "latest": workdir / "latest.ckpt",
+            "best": workdir / "best.ckpt",
         }
-        for key, value in paths.items():
-            text = _set_key(text, "paths", key, value)
+        for key, value in checkpoints.items():
+            text = _set_key(text, "checkpoint", key, value)
         return text
 
     def write_config(
@@ -558,9 +558,12 @@ class LitniceLMEngine(Engine):
                 Path(temporary),
                 validation_fraction,
             )
+            # A new temporary run each time: fresh_new, or the dry run.
+            mode = "dry_run" if operation == "dry_run" else "fresh_new"
             command = [
                 str(self.binary),
-                operation,
+                "train",
+                mode,
                 "--config",
                 str(config),
                 "--epochs",

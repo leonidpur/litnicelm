@@ -48,8 +48,6 @@ training:
   beta2: 0.95
   eps: 0.00000001
   weight_decay: 0.1
-  incremental: false
-  dry_run: false
   num_epochs_train: 12
   num_epochs_dry_run: 1
   save_interval_epochs: 1
@@ -117,9 +115,11 @@ training:
     bk_attn_dbqkv: false
 
 paths:
-  model_file_latest: "${LITNICELM_WORK_ROOT}/doyle/checkpoints/doyle_clean_spm512_seq1024_l4_d256_b1_rope_val_cosine_e12_accum4_latest.ckpt"
-  model_file_best: "${LITNICELM_WORK_ROOT}/doyle/checkpoints/doyle_clean_spm512_seq1024_l4_d256_b1_rope_val_cosine_e12_accum4_best.ckpt"
   journal_file: "${LITNICELM_WORK_ROOT}/doyle/doyle_clean_spm512_seq1024_l4_d256_b1_rope_val_cosine_e12_accum4_journal.txt"
+
+checkpoint:
+  latest: "${LITNICELM_WORK_ROOT}/doyle/checkpoints/doyle_clean_spm512_seq1024_l4_d256_b1_rope_val_cosine_e12_accum4_latest.ckpt"
+  best: "${LITNICELM_WORK_ROOT}/doyle/checkpoints/doyle_clean_spm512_seq1024_l4_d256_b1_rope_val_cosine_e12_accum4_best.ckpt"
 
 inference:
   # fused_inplace_multistream has no KV-cache path; export and infer need this.

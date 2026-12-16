@@ -118,8 +118,6 @@ training:
   beta2: 0.999
   eps: 0.00000001
   weight_decay: 0.0
-  incremental: false
-  dry_run: false
   num_epochs_train: 1
   num_epochs_dry_run: 1
   save_interval_epochs: 1
@@ -133,9 +131,10 @@ training:
   min_epochs: 0
   stop_on_nonfinite_loss: true
 paths:
-  model_file_latest: "$dir/gelu_tanh_latest.ckpt"
-  model_file_best: "$dir/gelu_tanh_best.ckpt"
   journal_file: "$dir/$1_journal.txt"
+checkpoint:
+  latest: "$dir/gelu_tanh_latest.ckpt"
+  best: "$dir/gelu_tanh_best.ckpt"
 inference:
   prompt: "pale moon"
   max_new: 16
@@ -162,7 +161,7 @@ EOF
     return
   fi
   RAN=$((RAN + 1))
-  if ! "$BIN" train --config "$dir/gelu.yaml" --epochs 1 > "$dir/gelu.train" 2>&1; then
+  if ! "$BIN" train fresh_new --config "$dir/gelu.yaml" --epochs 1 > "$dir/gelu.train" 2>&1; then
     fail "A: gelu_tanh training exit" "$dir/gelu.train"
     return
   fi
@@ -184,7 +183,7 @@ EOF
     fail "A: refusal under relu without the activation mismatch message" "$dir/relu.infer"
   fi
   sed -i "s#gelu_tanh_\(latest\|best\)#relu_\1#" "$dir/relu.yaml"
-  if "$BIN" train --config "$dir/relu.yaml" --epochs 1 > "$dir/relu.train" 2>&1; then
+  if "$BIN" train fresh_new --config "$dir/relu.yaml" --epochs 1 > "$dir/relu.train" 2>&1; then
     h=$(header "$dir/relu_latest.ckpt")
     [ "$h" = "7 0" ] && pass "A: relu checkpoint is format v7, reserved 0" ||
       fail "A: relu checkpoint header (version reserved) = $h, want 7 0"
@@ -247,7 +246,7 @@ part_b() {
   public_config "$REPO/conf/char_book_abcdef_cpu.yaml" "$CPU" "$dir" > "$dir/cpu.yaml"
   if ! "$BIN" tokenizer_training --config "$dir/cpu.yaml" > "$dir/tok.out" 2>&1 ||
      ! "$BIN" encode --config "$dir/cpu.yaml" > "$dir/encode.out" 2>&1 ||
-     ! "$BIN" train --config "$dir/cpu.yaml" --incremental=false --epochs 10 \
+     ! "$BIN" train fresh_new --config "$dir/cpu.yaml" --epochs 10 \
          > "$dir/cpu.train" 2>&1; then
     fail "B: public CPU config run" "$dir/cpu.train"
     return

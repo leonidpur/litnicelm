@@ -21,7 +21,7 @@ class DeviceBackend;
 // best.
 class CheckpointPolicy {
 public:
-  CheckpointPolicy(const Config &cfg, RunMode mode);
+  CheckpointPolicy(const Config &cfg, TrainMode mode);
 
   void apply(const ConvergenceVerdict &verdict,
              const ConvergenceMonitor &monitor,
@@ -32,5 +32,5 @@ public:
 
 private:
   const Config &cfg_;
-  const RunMode mode_;
+  const TrainMode mode_;
 };

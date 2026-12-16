@@ -92,7 +92,7 @@ All three models share tsfull's architecture and tokenizer:
 |---|---|---|---|---|---|
 | scratch | random | reasoning_train | 6e-4, 300 | 20 (595) | epoch 10, fixed as the baseline before the later runs (val loss was lowest at epoch 9, not saved) |
 | scratch_mixed | random | mixed_train | 6e-4, 300 | 20 (702) | epoch 3: lowest val loss of the saved epochs 1, 3, 10, 20 |
-| ft_lr1e-4 | tsfull weights (`training.init_from`, fresh optimizer) | mixed_train | 1e-4, 100 | 10 (702) | epoch 3: lowest val loss of the saved epochs 1, 3, 10 |
+| ft_lr1e-4 | tsfull weights (`checkpoint.source`, then `training.init_from`; fresh optimizer) | mixed_train | 1e-4, 100 | 10 (702) | epoch 3: lowest val loss of the saved epochs 1, 3, 10 |
 
 - **Selection.** The selection rule was fixed before any test result was read.
 - **Second fine-tune.** A second fine-tune, ft_lr3e-4 (peak LR 3e-4, epoch 1
@@ -232,12 +232,21 @@ The data, checkpoints and run scripts are on the work root
 
 2. Train, saving a copy after each listed epoch. These are the commands that
    `step6_logs/run_step6.sh` and `scratch_logs/run_stages.sh` run, followed
-   by a copy of the latest checkpoint:
+   by a copy of the latest checkpoint. They are written in the current
+   syntax, with explicit train modes: the first epoch starts the run, the
+   later ones resume it. The recorded runs used the earlier syntax,
+   `train --config <cfg> --incremental=true --stop_after_epoch $e` for every
+   epoch, which started fresh (or from `training.init_from`) when no latest
+   checkpoint existed and resumed otherwise.
 
    ```bash
-   for e in 1 3 10 20; do ./build/litnicelm train --config conf/local/reasoning/scratch_tsfull_arch.yaml --incremental=true --stop_after_epoch $e; done
-   for e in 1 3 10 20; do ./build/litnicelm train --config conf/local/reasoning/scratch_mixed.yaml --incremental=true --stop_after_epoch $e; done
-   for e in 1 3 10;    do ./build/litnicelm train --config conf/local/reasoning/ft_lr1e-4.yaml   --incremental=true --stop_after_epoch $e; done
+   C=conf/local/reasoning
+   ./build/litnicelm train fresh_new --config $C/scratch_tsfull_arch.yaml --stop_after_epoch 1
+   for e in 3 10 20; do ./build/litnicelm train resume --config $C/scratch_tsfull_arch.yaml --stop_after_epoch $e; done
+   ./build/litnicelm train fresh_new --config $C/scratch_mixed.yaml --stop_after_epoch 1
+   for e in 3 10 20; do ./build/litnicelm train resume --config $C/scratch_mixed.yaml --stop_after_epoch $e; done
+   ./build/litnicelm train init_from_new --config $C/ft_lr1e-4.yaml --stop_after_epoch 1
+   for e in 3 10;    do ./build/litnicelm train resume --config $C/ft_lr1e-4.yaml --stop_after_epoch $e; done
    ```
 
 3. Evaluate. Normal mode runs on all 5 sets; the probe modes run on test_in,

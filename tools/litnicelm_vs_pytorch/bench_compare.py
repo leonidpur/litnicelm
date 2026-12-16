@@ -6,7 +6,7 @@
 """LitniceLM vs PyTorch training speed and memory on one LitniceLM config.
 
 Runs, interleaved and repeated:
-  litnicelm  fp32 and bf16_mixed: `litnicelm train` for --epochs epochs on a
+  litnicelm  fp32 and bf16_mixed: `litnicelm train fresh_overwrite` for --epochs epochs on a
              copy of the config (checkpoints and journal in a temporary
              directory); throughput from the run's profiler (all training
              batches, without validation and checkpoint saving);
@@ -127,14 +127,16 @@ def set_key(text, section, key, value):
 def litnicelm_run(binary, config, cfg_yaml, precision, epochs, workdir):
     text = config.read_text()
     text = set_key(text, None, "precision", precision)
-    text = set_key(text, "training", "incremental", "false")
     text = set_key(text, "reporting", "verbose_init", "true")
-    text = set_key(text, "paths", "model_file_latest", f'"{workdir / "latest.ckpt"}"')
-    text = set_key(text, "paths", "model_file_best", f'"{workdir / "best.ckpt"}"')
+    # Each precision is its own run (the config's stem), with its own
+    # checkpoints: every repeat replaces them (train fresh_overwrite).
+    text = set_key(text, "checkpoint", "latest", f'"{workdir / f"{precision}_latest.ckpt"}"')
+    text = set_key(text, "checkpoint", "best", f'"{workdir / f"{precision}_best.ckpt"}"')
     text = set_key(text, "paths", "journal_file", f'"{workdir / "journal.txt"}"')
     path = workdir / f"litnicelm_{precision}.yaml"
     path.write_text(text)
-    out, gpu = run_sampled([binary, "train", "--config", str(path), "--epochs", str(epochs)])
+    out, gpu = run_sampled([binary, "train", "fresh_overwrite", "--config", str(path),
+                            "--epochs", str(epochs)])
     # Top-level batch_step: every training batch (nested lines are its parts).
     batch_lines = re.findall(r"^\s*- batch_step total=(.+?) count=(\d+)", out, re.M)
     total_s = seconds(batch_lines[0][0])

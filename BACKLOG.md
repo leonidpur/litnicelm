@@ -229,3 +229,34 @@ open: training and validation logits (deliberately not changed).
   runs and TensorBoard sinks default to `<work root>/runs` and
   `<work root>/tensorboard`.
 - ~~**Stale `.gitignore` exceptions.**~~ Done 2026-12-03: removed.
+
+## Train modes follow-ups (2026-12-16)
+
+- **`--stop_after_epoch` forces no save.** `CheckpointPolicy` saves the latest
+  checkpoint only on a `training.save_interval_epochs` milestone, a new best
+  or a convergence stop. Stopping after an epoch that is none of these loses
+  that epoch's work, and the next `train resume` repeats it; promotion to
+  best is unaffected. The e2e resume tests (`train_infer_e2e.sh`,
+  `init_from_e2e.sh`, `train_modes_e2e.sh`) depend on a save at the stop
+  epoch: they run with `save_interval_epochs: 1`, so a forced save on stop
+  would not change them, but raising their interval without it would break
+  their step checks.
+- **Cached `WORKFLOW_CONFIG` points at a missing file.** In `build/`, the
+  CMake cache sets `WORKFLOW_CONFIG` to `conf/char_book.yaml`, which does not
+  exist, so the `tokenizer_training`, `encode`, `train`, `dry_run` and `infer`
+  targets exit with "failed to open". The default in `CMakeLists.txt`
+  (`conf/char_book_abcdef_cuda.yaml`) is fine; reset the cache entry
+  (`cmake -DWORKFLOW_CONFIG=…` or delete it) to fix the build dir.
+- **`conf/char_book_abcdef_cuda.yaml` loads the Debug CUDA plugin.** Its
+  `backend.library` is `./build-debug/liblitnice_backend_cublas_plugin.so`, so
+  the `train`/`dry_run` targets and `bench_compare` on it use a Debug plugin
+  (and need a `build-debug/`). On this toy model the Release plugin gives the
+  same bf16_mixed speed (1,582 vs 1,591 tokens/s, fp32 5,133 vs 4,658), but a
+  checked-in config should point at `./build/`.
+- ~~**`conf/char_book_abcdef_cuda.yaml` writes its journal into the
+  tokenizer's `artifacts_dir`.**~~ **Fixed by 19696c5**: the tokenizer
+  fingerprint hashed every file in `synthetic/`, so any run of this config
+  (its `paths.journal_file` is `synthetic/journal.txt`) invalidated every
+  checkpoint of the `synthetic/` tokenizer. It now hashes only the
+  tokenizer's own files; 83995f8 also moved the syntetic1 tokenizer to
+  `synthetic/tokenizer/`.

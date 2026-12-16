@@ -19,17 +19,17 @@
 # starts with positions whose context is shorter than 8 characters, where
 # the next character is ambiguous.) The LR follows a cosine schedule over
 # EPOCHS; a decaying LR is what makes the memorization reliable. Resume runs
-# are the same plan interrupted (--stop_after_epoch EPOCHS-1) and continued
-# with --incremental: they must resume at exactly the step where the first
-# leg stopped, end at the fresh run's final step (step counter and LR
-# schedule position), and restore the first leg's state exactly: resuming
-# and writing the restored state back (--resave_checkpoint) gives a file
-# byte-identical to the first leg's checkpoint (weights, AdamW moments,
-# step, epoch, convergence state). Their final train loss must also be
+# are the same plan interrupted (train fresh_new --stop_after_epoch
+# EPOCHS-1) and continued with train resume: they must resume at exactly the
+# step where the first leg stopped, end at the fresh run's final step (step
+# counter and LR schedule position), and restore the first leg's state
+# exactly: loading it as train resume does and writing it back (train
+# resave_resume --resave) gives a file byte-identical to the first leg's
+# checkpoint (weights, AdamW moments, step, epoch, convergence state). Their final train loss must also be
 # within TOL_RESUME of the fresh run's, a sanity bound: the fresh run is a
 # separate nondeterministic trajectory, so this difference measures
 # run-to-run spread, not resume correctness. Without a checkpoint to
-# resume, --resave_checkpoint must fail.
+# resume, train resave_resume must fail and write nothing.
 #
 # Each training run is followed by greedy inference: exit 0; exactly MAX_NEW
 # generated characters; the same command twice gives identical text; the
@@ -174,8 +174,6 @@ training:
   beta2: 0.999
   eps: 0.00000001
   weight_decay: 0.0
-  incremental: false
-  dry_run: false
   num_epochs_train: $EPOCHS
   num_epochs_dry_run: 1
   save_interval_epochs: 1
@@ -192,9 +190,10 @@ training:
   validation_chunk_tokens: 256
   validation_every_epochs: 1
 paths:
-  model_file_latest: "$TMP/$4_latest.ckpt"
-  model_file_best: "$TMP/$4_best.ckpt"
   journal_file: "$TMP/$4_journal.txt"
+checkpoint:
+  latest: "$TMP/$4_latest.ckpt"
+  best: "$TMP/$4_best.ckpt"
 inference:
   prompt: "$PROMPT"
   max_new: $MAX_NEW
@@ -332,7 +331,7 @@ if ! "$BIN" tokenizer_training --config "$TMP/base.yaml" > "$TMP/tok.out" 2>&1 |
   fail "tokenizer training and encoding" "$TMP/tok.out" "$TMP/encode.out"
   exit 1
 fi
-"$BIN" train --config "$TMP/base.yaml" --incremental=false --epochs 1 > "$TMP/probe.out" 2>&1
+"$BIN" train fresh_new --config "$TMP/base.yaml" --epochs 1 > "$TMP/probe.out" 2>&1
 V=$(sed -nE 's/.*model.vocab_size set to ([0-9]+).*/\1/p' "$TMP/probe.out" | head -1)
 STEPS_PER_EPOCH=$(final_step "$TMP/probe.out")
 if [ -z "$V" ] || [ -z "$STEPS_PER_EPOCH" ]; then
@@ -349,21 +348,20 @@ cpu_pids=()
 if [ -n "$CPU" ] && [ -f "$CPU" ]; then
   for pos in rope learned; do
     config "cpu_fp32_${pos}" fp32 "$pos" "cpu_fp32_${pos}" "$CPU"
-    "$BIN" train --config "$TMP/cpu_fp32_${pos}.yaml" --incremental=false --epochs $EPOCHS \
+    "$BIN" train fresh_new --config "$TMP/cpu_fp32_${pos}.yaml" --epochs $EPOCHS \
       > "$TMP/cpu_fp32_${pos}.out" 2>&1 &
     cpu_pids+=("$!")
   done
 fi
 
-# check_resave <label> <config> <checkpoint>: resuming from checkpoint and
-# writing the restored state back (--resave_checkpoint) reproduces it byte
-# for byte: weights, AdamW moments, step, epoch and convergence state.
+# check_resave <label> <config> <checkpoint>: loading the checkpoint as
+# train resume does and writing it back (train resave_resume) reproduces it
+# byte for byte: weights, AdamW moments, step, epoch and convergence state.
 check_resave() {
   local resaved="$3.resaved" out="$3.resave.out"
-  rm -f "$resaved"
-  if ! "$BIN" train --config "$2" --incremental=true --epochs $EPOCHS \
-      --resave_checkpoint "$resaved" > "$out" 2>&1; then
-    fail "$1: --resave_checkpoint exit $?" "$out"
+  rm -f "$resaved" "$resaved.run" "$resaved.tokfp"
+  if ! "$BIN" train resave_resume --config "$2" --resave "$resaved" > "$out" 2>&1; then
+    fail "$1: train resave_resume exit $?" "$out"
     return 1
   fi
   if cmp -s "$3" "$resaved"; then
@@ -381,7 +379,7 @@ for prec in fp32 bf16_mixed; do
     # Fresh: EPOCHS epochs.
     config "${case_}_fresh" "$prec" "$pos" "${case_}_fresh" "$CUDA"
     out="$TMP/${case_}_fresh.out"
-    "$BIN" train --config "$TMP/${case_}_fresh.yaml" --incremental=false --epochs $EPOCHS > "$out" 2>&1
+    "$BIN" train fresh_new --config "$TMP/${case_}_fresh.yaml" --epochs $EPOCHS > "$out" 2>&1
     rc=$?
     if [ $rc -ne 0 ]; then
       fail "$case_ fresh: exit $rc" "$out"
@@ -394,12 +392,12 @@ for prec in fp32 bf16_mixed; do
     config "${case_}_resume" "$prec" "$pos" "${case_}_resume" "$CUDA"
     out1="$TMP/${case_}_resume_1.out"
     out2="$TMP/${case_}_resume_2.out"
-    "$BIN" train --config "$TMP/${case_}_resume.yaml" --incremental=false --epochs $EPOCHS \
+    "$BIN" train fresh_new --config "$TMP/${case_}_resume.yaml" --epochs $EPOCHS \
       --stop_after_epoch $((EPOCHS - 1)) > "$out1" 2>&1
     rc1=$?
     [ $rc1 -eq 0 ] && check_resave "$case_ resume" "$TMP/${case_}_resume.yaml" \
       "$TMP/${case_}_resume_latest.ckpt"
-    "$BIN" train --config "$TMP/${case_}_resume.yaml" --incremental=true --epochs $EPOCHS > "$out2" 2>&1
+    "$BIN" train resume --config "$TMP/${case_}_resume.yaml" --epochs $EPOCHS > "$out2" 2>&1
     rc2=$?
     if [ $rc1 -ne 0 ] || [ $rc2 -ne 0 ]; then
       fail "$case_ resume: exit $rc1/$rc2" "$out1" "$out2"
@@ -421,14 +419,15 @@ for prec in fp32 bf16_mixed; do
   done
 done
 
-# --resave_checkpoint without a checkpoint to resume must fail.
-if "$BIN" train --config "$TMP/fp32_rope_resume.yaml" --incremental=false --epochs $EPOCHS \
-    --resave_checkpoint "$TMP/no_resume.ckpt" > "$TMP/no_resume.out" 2>&1; then
-  fail "--resave_checkpoint with --incremental=false exits 0" "$TMP/no_resume.out"
-elif [ -e "$TMP/no_resume.ckpt" ]; then
-  fail "--resave_checkpoint with --incremental=false wrote a checkpoint" "$TMP/no_resume.out"
+# train resave_resume without a checkpoint to resume must fail.
+config no_resume fp32 rope no_resume "$CUDA"
+if "$BIN" train resave_resume --config "$TMP/no_resume.yaml" \
+    --resave "$TMP/no_resume.ckpt" > "$TMP/no_resume.out" 2>&1; then
+  fail "train resave_resume without checkpoint.latest exits 0" "$TMP/no_resume.out"
+elif [ -e "$TMP/no_resume.ckpt" ] || [ -e "$TMP/no_resume_latest.ckpt" ]; then
+  fail "train resave_resume without checkpoint.latest wrote a checkpoint" "$TMP/no_resume.out"
 else
-  pass "--resave_checkpoint with --incremental=false fails and writes nothing"
+  pass "train resave_resume without checkpoint.latest fails and writes nothing"
 fi
 
 # Across presets: resume and infer from the other preset's checkpoint.
@@ -436,12 +435,12 @@ cross() {  # <from preset> <to preset>
   local from=$1 to=$2 name="${1}_to_${2}"
   config "${name}_a" "$from" rope "$name" "$CUDA"
   config "${name}_b" "$to" rope "$name" "$CUDA"
-  "$BIN" train --config "$TMP/${name}_a.yaml" --incremental=false --epochs $EPOCHS \
+  "$BIN" train fresh_new --config "$TMP/${name}_a.yaml" --epochs $EPOCHS \
     --stop_after_epoch $((EPOCHS - 1)) > "$TMP/${name}_1.out" 2>&1
   local rc1=$?
   [ $rc1 -eq 0 ] && check_resave "$from checkpoint resumed under $to" "$TMP/${name}_b.yaml" \
     "$TMP/${name}_latest.ckpt"
-  "$BIN" train --config "$TMP/${name}_b.yaml" --incremental=true --epochs $EPOCHS > "$TMP/${name}_2.out" 2>&1
+  "$BIN" train resume --config "$TMP/${name}_b.yaml" --epochs $EPOCHS > "$TMP/${name}_2.out" 2>&1
   local rc2=$?
   if [ $rc1 -ne 0 ] || [ $rc2 -ne 0 ]; then
     fail "$from checkpoint resumes under $to (exit $rc1/$rc2)" "$TMP/${name}_1.out" "$TMP/${name}_2.out"
@@ -457,7 +456,7 @@ cross bf16_mixed fp32
 
 # Negative control: an untrained checkpoint must miss the expected text.
 config untrained fp32 rope untrained "$CUDA" 0.000000001
-"$BIN" train --config "$TMP/untrained.yaml" --incremental=false --epochs 1 > "$TMP/untrained.out" 2>&1
+"$BIN" train fresh_new --config "$TMP/untrained.yaml" --epochs 1 > "$TMP/untrained.out" 2>&1
 if [ $? -ne 0 ]; then
   fail "negative control: training at learning rate 1e-9 failed" "$TMP/untrained.out"
 elif infer_twice untrained "$TMP/untrained.yaml"; then

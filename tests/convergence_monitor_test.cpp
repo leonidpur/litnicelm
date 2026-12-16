@@ -50,7 +50,7 @@ struct Fixture {
     cfg.training.patience_epochs = 0;
     cfg.training.min_epochs = 0;
     cfg.training.stop_on_nonfinite_loss = true;
-    cfg.paths.model_file_best = "best.ckpt";
+    cfg.checkpoint.best = "best.ckpt";
   }
 
   std::vector<std::string> lines() const {

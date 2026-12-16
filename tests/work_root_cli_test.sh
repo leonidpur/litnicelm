@@ -21,11 +21,11 @@ check() { if eval "$2"; then echo "[PASS] $1"; else echo "[FAIL] $1"; fail=1; fi
 CFG="$REPO/conf/char_book_abcdef_cpu.yaml"
 LOGCFG="$REPO/tests/logging_test.yaml"
 
-out=$(cd "$TMP/empty_cwd" && env -u LITNICELM_WORK_ROOT LITNICELM_LOG_CONFIG="$LOGCFG" "$BIN" dry_run --config "$CFG" 2>&1); rc=$?
+out=$(cd "$TMP/empty_cwd" && env -u LITNICELM_WORK_ROOT LITNICELM_LOG_CONFIG="$LOGCFG" "$BIN" train dry_run --config "$CFG" 2>&1); rc=$?
 check "unset LITNICELM_WORK_ROOT: exit 1 with message" '[ $rc -eq 1 ] && grep -q "LITNICELM_WORK_ROOT is required" <<<"$out"'
-out=$(cd "$TMP/empty_cwd" && LITNICELM_WORK_ROOT= LITNICELM_LOG_CONFIG="$LOGCFG" "$BIN" dry_run --config "$CFG" 2>&1); rc=$?
+out=$(cd "$TMP/empty_cwd" && LITNICELM_WORK_ROOT= LITNICELM_LOG_CONFIG="$LOGCFG" "$BIN" train dry_run --config "$CFG" 2>&1); rc=$?
 check "empty LITNICELM_WORK_ROOT: exit 1 with message" '[ $rc -eq 1 ] && grep -q "LITNICELM_WORK_ROOT is required" <<<"$out"'
-out=$(cd "$TMP/empty_cwd" && env -u LITNICELM_LOG_CONFIG LITNICELM_WORK_ROOT="$TMP/root" "$BIN" dry_run --config "$CFG" 2>&1); rc=$?
+out=$(cd "$TMP/empty_cwd" && env -u LITNICELM_LOG_CONFIG LITNICELM_WORK_ROOT="$TMP/root" "$BIN" train dry_run --config "$CFG" 2>&1); rc=$?
 check "no logging configuration: exit 1 with message" '[ $rc -eq 1 ] && grep -q "logging configuration is required" <<<"$out"'
 out=$(cd "$TMP/empty_cwd" && env -u LITNICELM_WORK_ROOT -u LITNICELM_LOG_CONFIG "$BIN" --help 2>&1); rc=$?
 check "--help needs neither" '[ $rc -eq 0 ] && grep -q "LITNICELM_WORK_ROOT" <<<"$out"'

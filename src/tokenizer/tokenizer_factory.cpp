@@ -7,6 +7,7 @@
 #include "character_tokenizer_plugin.hpp"
 #include "only_seen_chars_tokenizer_plugin.hpp"
 #include "sentencepiece_plugin.hpp"
+#include "tokenizer_artifacts.hpp"
 #include "tokenizer_plugin.hpp"
 #include <litnicelm_utils/log.hpp>
 #include "tokenizer_events.hpp"
@@ -60,7 +61,7 @@ std::string tokenizer_load_failure_message(const std::string &type,
   }
 
   if (type == "only_seen_chars" || type == "char_seen" || type == "seen_chars") {
-    const fs::path artifact = dir / "char_seen.json";
+    const fs::path artifact = dir / tokenizer_artifacts::kOnlySeenCharsFile;
     if (!fs::exists(artifact, ec)) {
       oss << " (missing artifact file: " << artifact.string() << ")";
     } else {
@@ -72,7 +73,7 @@ std::string tokenizer_load_failure_message(const std::string &type,
 
   if (type == "bpe" || type == "sentencepiece" || type == "spm") {
 #if LITNICELM_HAVE_SENTENCEPIECE
-    const fs::path model = dir / "spm.model";
+    const fs::path model = dir / tokenizer_artifacts::kSentencePieceModelFile;
     if (!fs::exists(model, ec)) {
       oss << " (missing artifact file: " << model.string() << ")";
     } else {

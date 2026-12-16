@@ -326,6 +326,49 @@ target_include_directories(litnice_convergence_monitor_test PRIVATE
 target_link_libraries(litnice_convergence_monitor_test PRIVATE litnice_core)
 add_test(NAME convergence_monitor COMMAND litnice_convergence_monitor_test)
 
+# Tokenizer fingerprint: only the tokenizer's own files in artifacts_dir count.
+add_executable(litnice_tokenizer_fingerprint_test tests/tokenizer_fingerprint_test.cpp)
+target_include_directories(litnice_tokenizer_fingerprint_test PRIVATE
+    include
+    src/config
+    src/utils
+    src/model
+    src/tokenizer
+)
+target_link_libraries(litnice_tokenizer_fingerprint_test PRIVATE litnice_core)
+add_test(NAME tokenizer_fingerprint
+         COMMAND litnice_tokenizer_fingerprint_test
+                 ${CMAKE_CURRENT_BINARY_DIR}/tokenizer_fingerprint_test_tmp)
+
+# Run sidecar: the one-line and key=value formats, malformed and missing.
+add_executable(litnice_run_sidecar_test tests/run_sidecar_test.cpp)
+target_include_directories(litnice_run_sidecar_test PRIVATE
+    include
+    src/config
+    src/utils
+    src/model
+    src/training_session_controller_components
+)
+target_link_libraries(litnice_run_sidecar_test PRIVATE litnice_core)
+add_test(NAME run_sidecar
+         COMMAND litnice_run_sidecar_test ${CMAKE_CURRENT_BINARY_DIR}/run_sidecar_test_tmp)
+
+# Train mode policy: each mode's exit conditions before anything is loaded.
+add_executable(litnice_train_mode_policy_test tests/train_mode_policy_test.cpp)
+target_include_directories(litnice_train_mode_policy_test PRIVATE
+    include
+    src/config
+    src/utils
+    src/model
+    src/model/algo
+    src/model/memory
+    src/training_session_controller_components
+)
+target_link_libraries(litnice_train_mode_policy_test PRIVATE litnice_core)
+add_test(NAME train_mode_policy
+         COMMAND litnice_train_mode_policy_test
+                 ${CMAKE_CURRENT_BINARY_DIR}/train_mode_policy_test_tmp)
+
 # Learning-rate schedule: constant, cosine warmup and decay.
 add_executable(litnice_learning_rate_schedule_test tests/learning_rate_schedule_test.cpp)
 target_include_directories(litnice_learning_rate_schedule_test PRIVATE
@@ -475,14 +518,23 @@ add_test(NAME infer_batch_e2e
                  ${CMAKE_CURRENT_BINARY_DIR}/infer_batch_e2e_tmp)
 set_tests_properties(infer_batch_e2e PROPERTIES LABELS e2e TIMEOUT 120)
 
-# training.init_from: weights from another checkpoint, refusals, and the
-# interaction with --incremental (about 20 s).
+# checkpoint.source: weights from another checkpoint, refusals, and resume
+# after init_from (about 20 s).
 add_test(NAME init_from_e2e
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/init_from_e2e.sh
                  $<TARGET_FILE:litnicelm>
                  ${INFER_BATCH_E2E_PLUGIN}
                  ${CMAKE_CURRENT_BINARY_DIR}/init_from_e2e_tmp)
 set_tests_properties(init_from_e2e PROPERTIES LABELS e2e TIMEOUT 180)
+
+# Train modes: each mode's exit conditions, run ownership, lineage, dry_run
+# writing nothing, and the removed flags and keys.
+add_test(NAME train_modes_e2e
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/train_modes_e2e.sh
+                 $<TARGET_FILE:litnicelm>
+                 ${INFER_BATCH_E2E_PLUGIN}
+                 ${CMAKE_CURRENT_BINARY_DIR}/train_modes_e2e_tmp)
+set_tests_properties(train_modes_e2e PROPERTIES LABELS e2e TIMEOUT 300)
 
 # model.activation in the checkpoint (format v8 for gelu_tanh, refused
 # under relu), and ReLU bitwise against the pre-GELU baseline on the public
@@ -591,6 +643,8 @@ set(WORKFLOW_CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/conf/char_book_abcdef_cuda.yaml
     "YAML config used by workflow targets")
 set(WORKFLOW_INFER_PROMPT "" CACHE STRING
     "Prompt passed to the infer workflow target")
+set(WORKFLOW_TRAIN_MODE "fresh_new" CACHE STRING
+    "Train mode of the train workflow target (litnicelm train <mode>), e.g. resume")
 
 add_custom_target(tokenizer_training
     COMMAND "${CMAKE_COMMAND}" -E echo ""
@@ -614,9 +668,9 @@ add_custom_target(encode
 
 add_custom_target(train
     COMMAND "${CMAKE_COMMAND}" -E echo ""
-    COMMAND "${CMAKE_COMMAND}" -E echo "$<TARGET_FILE:litnicelm> --train --config ${WORKFLOW_CONFIG}"
+    COMMAND "${CMAKE_COMMAND}" -E echo "$<TARGET_FILE:litnicelm> train ${WORKFLOW_TRAIN_MODE} --config ${WORKFLOW_CONFIG}"
     COMMAND "${CMAKE_COMMAND}" -E echo ""
-    COMMAND "$<TARGET_FILE:litnicelm>" --train --config "${WORKFLOW_CONFIG}"
+    COMMAND "$<TARGET_FILE:litnicelm>" train "${WORKFLOW_TRAIN_MODE}" --config "${WORKFLOW_CONFIG}"
     DEPENDS litnicelm
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     USES_TERMINAL
@@ -624,9 +678,9 @@ add_custom_target(train
 
 add_custom_target(dry_run
     COMMAND "${CMAKE_COMMAND}" -E echo ""
-    COMMAND "${CMAKE_COMMAND}" -E echo "$<TARGET_FILE:litnicelm> dry_run --config ${WORKFLOW_CONFIG}"
+    COMMAND "${CMAKE_COMMAND}" -E echo "$<TARGET_FILE:litnicelm> train dry_run --config ${WORKFLOW_CONFIG}"
     COMMAND "${CMAKE_COMMAND}" -E echo ""
-    COMMAND "$<TARGET_FILE:litnicelm>" dry_run --config "${WORKFLOW_CONFIG}"
+    COMMAND "$<TARGET_FILE:litnicelm>" train dry_run --config "${WORKFLOW_CONFIG}"
     DEPENDS litnicelm
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     USES_TERMINAL

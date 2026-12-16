@@ -117,8 +117,6 @@ training:
   beta2: 0.999
   eps: 0.00000001
   weight_decay: 0.0
-  incremental: false
-  dry_run: false
   num_epochs_train: $EPOCHS
   num_epochs_dry_run: 1
   save_interval_epochs: 1
@@ -135,9 +133,10 @@ training:
   validation_chunk_tokens: 256
   validation_every_epochs: 1
 paths:
-  model_file_latest: "$TMP/$1_latest.ckpt"
-  model_file_best: "$TMP/$1_best.ckpt"
   journal_file: "$TMP/$1_journal.txt"
+checkpoint:
+  latest: "$TMP/$1_latest.ckpt"
+  best: "$TMP/$1_best.ckpt"
 inference:
   prompt: "quiet harbor"
   max_new: $MAX_NEW
@@ -163,7 +162,7 @@ if ! "$BIN" tokenizer_training --config "$TMP/probe.yaml" > "$TMP/tok.out" 2>&1 
   fail "tokenizer training and encoding" "$TMP/tok.out" "$TMP/encode.out"
   exit 1
 fi
-"$BIN" train --config "$TMP/probe.yaml" --incremental=false --epochs 1 > "$TMP/probe.out" 2>&1
+"$BIN" train fresh_new --config "$TMP/probe.yaml" --epochs 1 > "$TMP/probe.out" 2>&1
 STEPS=$(sed -nE 's/.*Saved latest: .*\(epoch [0-9]+, step ([0-9]+),.*/\1/p' "$TMP/probe.out" | tail -1)
 if [ -z "$STEPS" ]; then
   fail "steps per epoch not found" "$TMP/probe.out"
@@ -171,7 +170,7 @@ if [ -z "$STEPS" ]; then
 fi
 # One epoch of warmup, then the cosine decay.
 config model "$STEPS"
-if ! "$BIN" train --config "$TMP/model.yaml" --incremental=false > "$TMP/train.out" 2>&1; then
+if ! "$BIN" train fresh_new --config "$TMP/model.yaml" > "$TMP/train.out" 2>&1; then
   fail "training" "$TMP/train.out"
   exit 1
 fi

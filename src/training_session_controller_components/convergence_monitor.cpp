@@ -77,7 +77,7 @@ ConvergenceVerdict ConvergenceMonitor::observe(uint32_t epoch,
                     .u64("epoch", best_epoch_)
                     .f64("loss", best_loss_)
                     .str("metric", name)
-                    .str("path", cfg_.paths.model_file_best));
+                    .str("path", cfg_.checkpoint.best));
   } else {
     epochs_without_improvement_ += counted_epochs;
     std::ostringstream oss;
@@ -200,7 +200,7 @@ void ConvergenceMonitor::clear_persisted_stop_for_resume() {
   epochs_without_improvement_ = 0;
   logger().log(training_session_controller_components_events::kPersistedStopCleared,
               "(" + restored_stop_reason +
-                  "). Current run explicitly requested incremental resume, so "
+                  "). This run was started with \"train resume\", so "
                   "the persisted stop state and no-improvement counter are "
                   "cleared and training will continue.");
 }

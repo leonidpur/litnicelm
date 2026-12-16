@@ -10,7 +10,7 @@
 
 struct HfExportOptions {
   std::string out_dir;
-  // Checkpoint to export; empty: paths.model_file_best.
+  // Checkpoint to export; empty: checkpoint.best.
   std::string checkpoint_path;
 };
 

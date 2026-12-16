@@ -34,7 +34,7 @@ class ExpandTest(unittest.TestCase):
 class ExpandConfigPathsTest(unittest.TestCase):
     def cfg(self):
         return {
-            "paths": {"model_file_best": "${LITNICELM_WORK_ROOT}/p/best.ckpt"},
+            "checkpoint": {"best": "${LITNICELM_WORK_ROOT}/p/best.ckpt"},
             "tokenization": {"output_binary": "${LITNICELM_WORK_ROOT}/p/d.bin"},
             "tracking": {"runs": {"dir": "${LITNICELM_WORK_ROOT}/runs"}},
             "inference": {"prompt": "${LITNICELM_WORK_ROOT} stays text"},
@@ -43,7 +43,7 @@ class ExpandConfigPathsTest(unittest.TestCase):
     def test_path_keys_expanded_others_kept(self):
         with mock.patch.dict(os.environ, {VARIABLE: "/w"}):
             cfg = expand_config_paths(self.cfg())
-        self.assertEqual(cfg["paths"]["model_file_best"], "/w/p/best.ckpt")
+        self.assertEqual(cfg["checkpoint"]["best"], "/w/p/best.ckpt")
         self.assertEqual(cfg["tokenization"]["output_binary"], "/w/p/d.bin")
         self.assertEqual(cfg["tracking"]["runs"]["dir"], "/w/runs")
         self.assertEqual(cfg["inference"]["prompt"], "${LITNICELM_WORK_ROOT} stays text")

@@ -8,14 +8,12 @@
 
 #include "build_info.hpp"
 #include "config_yaml.hpp"
+#include "run_sidecar.hpp"
+#include <train_mode.hpp>
 
 #include <filesystem>
-#include <fstream>
 
 namespace {
-std::string run_sidecar_path(const std::string &checkpoint_path) {
-  return checkpoint_path + ".run";
-}
 
 int64_t elapsed_ms(std::chrono::steady_clock::time_point start,
                    std::chrono::steady_clock::time_point end) {
@@ -39,8 +37,6 @@ void add_training_config(TrackingEventBuilder &ev,
       .f64("config.training.beta2", training.beta2)
       .f64("config.training.eps", training.eps)
       .f64("config.training.weight_decay", training.weight_decay)
-      .boolean("config.training.incremental", training.incremental)
-      .boolean("config.training.dry_run", training.dry_run)
       .i64("config.training.num_epochs_train", training.num_epochs_train)
       .i64("config.training.num_epochs_dry_run", training.num_epochs_dry_run)
       .i64("config.training.save_interval_epochs",
@@ -55,6 +51,11 @@ void add_training_config(TrackingEventBuilder &ev,
       .i64("config.training.min_epochs", training.min_epochs)
       .boolean("config.training.stop_on_nonfinite_loss",
                training.stop_on_nonfinite_loss);
+}
+void add_checkpoint_config(TrackingEventBuilder &ev, const CheckpointConfig &checkpoint) {
+  ev.str("config.checkpoint.source", checkpoint.source)
+      .str("config.checkpoint.latest", checkpoint.latest)
+      .str("config.checkpoint.best", checkpoint.best);
 }
 // How the run started; with init_from, the source checkpoint and its sha256.
 void add_start(TrackingEventBuilder &ev, const TrainingSessionController &session) {
@@ -129,6 +130,8 @@ void TrackingObserver::on_training_start(
   ev.str("config_yaml", config_to_yaml(cfg_));
   add_model_config(ev, cfg_.model);
   add_training_config(ev, cfg_.training);
+  ev.str("config.train_mode", train_mode::name(session_.train_mode()));
+  add_checkpoint_config(ev, cfg_.checkpoint);
   tracking_->emit(ev);
 }
 
@@ -186,27 +189,22 @@ void TrackingObserver::on_checkpoint_save_start(uint64_t optimizer_steps,
   pending_save_epoch_ = epoch;
 }
 
+// The checkpoint store writes the .run sidecar with every save.
 void TrackingObserver::on_checkpoint_save_end(bool ok) {
-  if (ok) {
-    std::ofstream(run_sidecar_path(cfg_.paths.model_file_latest),
-                  std::ios::trunc)
-        << tracking_->run_id() << "\n";
-  }
   tracking_->emit(TrackingEventBuilder(TRACKING_EVENT_CHECKPOINT, "SAVE")
                       .step(pending_save_step_)
                       .epoch(pending_save_epoch_)
                       .boolean("ok", ok)
-                      .str("path", cfg_.paths.model_file_latest));
+                      .str("path", cfg_.checkpoint.latest));
 }
 
 // Called while the session controller resumes, before this observer's
 // on_training_start, so RUN_START can name the parent run.
 void TrackingObserver::on_checkpoint_load_end(bool ok) {
   TrackingEventBuilder ev(TRACKING_EVENT_CHECKPOINT, "LOAD");
-  ev.boolean("ok", ok).str("path", cfg_.paths.model_file_latest);
+  ev.boolean("ok", ok).str("path", cfg_.checkpoint.latest);
   if (ok) {
-    std::ifstream in(run_sidecar_path(cfg_.paths.model_file_latest));
-    std::getline(in, parentRunId_);
+    parentRunId_ = RunSidecar::read(cfg_.checkpoint.latest).record.run_id;
     if (!parentRunId_.empty()) {
       ev.str("parent_run_id", parentRunId_);
     }
@@ -235,7 +233,7 @@ void TrackingObserver::on_training_end(const TrainingPosition &training_position
       .i64("epochs_completed", training_position.epoch)
       .i64("global_step", static_cast<int64_t>(training_position.optimizer_steps));
   if (!estimate) {
-    ev.str("checkpoint_latest", cfg_.paths.model_file_latest)
+    ev.str("checkpoint_latest", cfg_.checkpoint.latest)
         .str("checkpoint_best", session_.best_checkpoint_path());
   }
   if (session_.has_best()) {
@@ -247,6 +245,8 @@ void TrackingObserver::on_training_end(const TrainingPosition &training_position
   }
   add_model_config(ev, cfg_.model);
   add_training_config(ev, cfg_.training);
+  ev.str("config.train_mode", train_mode::name(session_.train_mode()));
+  add_checkpoint_config(ev, cfg_.checkpoint);
   tracking_->emit(ev);
   tracking_->flush();
 }

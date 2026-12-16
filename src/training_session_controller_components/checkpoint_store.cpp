@@ -20,11 +20,11 @@ CheckpointStore::CheckpointStore(const Config &cfg, const ModelAlgoFactory &algo
     : cfg_(cfg), algo_(algo), reporters_(reporters) {}
 
 const std::string &CheckpointStore::latest_path() const {
-  return cfg_.paths.model_file_latest;
+  return cfg_.checkpoint.latest;
 }
 
 const std::string &CheckpointStore::best_path() const {
-  return cfg_.paths.model_file_best;
+  return cfg_.checkpoint.best;
 }
 
 bool CheckpointStore::latest_exists() const {
@@ -66,6 +66,7 @@ bool CheckpointStore::save_latest(DeviceBackend &device_backend,
     reporters_.on_checkpoint_save_start(optimizer_steps, epoch);
     CheckpointIO(cfg_, algo_, device_backend, data_arena, adam_state)
         .save(path, optimizer_steps, epoch, convergence);
+    RunSidecar::write(path, run_record_);
     std::ostringstream losses;
     losses << std::fixed << std::setprecision(4) << "train " << train_loss;
     if (val_loss) {
@@ -102,6 +103,7 @@ void CheckpointStore::save_to(const std::string &path,
   CheckpointIO(cfg_, algo_, device_backend, data_arena, adam_state)
       .save(path, training_position.optimizer_steps, training_position.epoch,
             convergence);
+  RunSidecar::write(path, run_record_);
   logger().log(training_session_controller_components_events::kCheckpointResaved,
                path + " (epoch " + std::to_string(training_position.epoch) +
                    ", step " + std::to_string(training_position.optimizer_steps) + ")",
@@ -147,4 +149,20 @@ bool CheckpointStore::promote_latest_to_best(float best_loss,
     logger().log(training_session_controller_components_events::kBestCheckpointCopyFailed, e.what());
     return false;
   }
+}
+
+std::vector<std::string> CheckpointStore::remove_run_files() const {
+  std::vector<std::string> removed;
+  for (const std::string &checkpoint : {latest_path(), best_path()}) {
+    for (const std::string &path :
+         {checkpoint, checkpoint + ".tokfp", RunSidecar::path_for(checkpoint)}) {
+      std::error_code ec;
+      if (std::filesystem::remove(path, ec)) {
+        removed.push_back(path);
+      } else if (ec) {
+        throw CheckpointError("cannot delete " + path + ": " + ec.message());
+      }
+    }
+  }
+  return removed;
 }

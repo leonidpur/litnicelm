@@ -13,25 +13,29 @@
 namespace observers_events {
 
 // TrainingSessionController
+inline constexpr EventDef kTrainMode{
+    "observers.train_mode",
+    EventType::History,
+    "[TrainingSessionController] Train mode",
+    kAnsiCyan};
+inline constexpr EventDef kRunFilesRemoved{
+    "observers.run_files_removed",
+    EventType::History,
+    "[TrainingSessionController] Replacing this run's files; deleted:"};
+inline constexpr EventDef kLineage{
+    "observers.lineage",
+    EventType::History,
+    "[TrainingSessionController] Lineage:"};
 inline constexpr EventDef kFreshInitialization{
     "observers.fresh_initialization",
     EventType::History,
     "[TrainingSessionController] Fresh initialization completed for parameters and optimizer state.",
-    kAnsiCyan};
-inline constexpr EventDef kCheckpointNotFound{
-    "observers.checkpoint_not_found",
-    EventType::Info,
-    "[TrainingSessionController] Incremental enabled, but checkpoint not found at:",
     kAnsiCyan};
 inline constexpr EventDef kResumeStart{
     "observers.resume_start",
     EventType::Info,
     "[TrainingSessionController] Resuming from",
     kAnsiCyan};
-inline constexpr EventDef kResumeFailed{
-    "observers.resume_failed",
-    EventType::Error,
-    "[TrainingSessionController] Error during resume:"};
 inline constexpr EventDef kResumeSucceeded{
     "observers.resume_succeeded",
     EventType::History,
@@ -41,10 +45,6 @@ inline constexpr EventDef kInitFromApplied{
     EventType::History,
     "[TrainingSessionController] Initialized weights from init_from",
     kAnsiCyan};
-inline constexpr EventDef kInitFromSkippedResumed{
-    "observers.init_from_skipped_resumed",
-    EventType::History,
-    "[TrainingSessionController] Resumed this run's own checkpoint; init_from ignored:"};
 inline constexpr EventDef kInitFromRefused{
     "observers.init_from_refused",
     EventType::Error,

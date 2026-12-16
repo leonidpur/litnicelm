@@ -51,7 +51,7 @@ Layout, by convention:
 | Path | Contents | Written by |
 |---|---|---|
 | `<project>/` | Corpora, tokenizer artifact folders, tokenized `.bin`, journals | Run configs (`tokenizer.*`, `tokenization.*`, `paths.journal_file`) |
-| `<project>/checkpoints/` | `*_latest.ckpt`, `*_best.ckpt` with `.run` and `.tokfp` | Run configs (`paths.model_file_*`) |
+| `<project>/checkpoints/` | `*_latest.ckpt`, `*_best.ckpt` with `.run` and `.tokfp` | Run configs (`checkpoint.latest`, `checkpoint.best`) |
 | `<project>/exports/` | Hugging Face export folders | `litnicelm export --out` |
 | `logs/<YYYY-MM-DD>/` | One log file per command: `<process run id>_<operation>.log` | `conf/logging.yaml` |
 | `runs/<run id>/` | `config.yaml`, `meta.json`, `metrics.jsonl`, `events.jsonl`, `summary.json` | The `runs` tracking sink |
@@ -72,21 +72,77 @@ A **project** is a corpus family, e.g. `doyle/`, `tinystories/`,
 A run config names every path itself. In these keys, `${LITNICELM_WORK_ROOT}`
 is replaced by the variable's value when the config is loaded:
 
-- `paths.model_file_latest`, `paths.model_file_best`, `paths.journal_file`
+- `checkpoint.source`, `checkpoint.latest`, `checkpoint.best`, `paths.journal_file`
 - `tokenizer.training_corpus`, `tokenizer.artifacts_dir`,
   `tokenizer.bpe_vocab_file`, `tokenizer.bpe_merges_file`
 - `tokenization.input_corpus`, `tokenization.output_binary`
 - `tracking.tensorboard.dir`, `tracking.runs.dir`, `tracking.journal.path`
 
 ```yaml
-paths:
-  model_file_best: "${LITNICELM_WORK_ROOT}/doyle/checkpoints/doyle_spm512_best.ckpt"
+checkpoint:
+  source: "${LITNICELM_WORK_ROOT}/tinystories/checkpoints/ts_base_best.ckpt"   # read only; train init_from_*
+  latest: "${LITNICELM_WORK_ROOT}/doyle/checkpoints/doyle_spm512_latest.ckpt"
+  best: "${LITNICELM_WORK_ROOT}/doyle/checkpoints/doyle_spm512_best.ckpt"
 ```
 
 Absolute paths work unchanged. Any other `${...}` in these keys is an error
 naming its line; in other keys `${...}` is kept as text. The resolved config
-(the runs sink's `config.yaml`) records the expanded, absolute paths. A
-checkpoint's `.run` sidecar records the run id that wrote it.
+(the runs sink's `config.yaml`) records the expanded, absolute paths.
+
+### Checkpoint files
+
+Each checkpoint `<name>.ckpt` has two sidecars, written with every save
+(latest, best, and a `train resave_*` output) and copied with it when the
+latest is promoted to best:
+
+- `<name>.ckpt.tokfp`: the tokenizer fingerprint, checked on load (see
+  below);
+- `<name>.ckpt.run`: who wrote it, one `key=value` per line: `run_id`
+  (`<process run id>_<run name>`), `run_name` (the config file's stem, the
+  run's identity), and for a run started with `train init_from_*` its
+  lineage, `lineage.<i>.path`, `.sha256` and `.run_name`, the direct parent
+  first. A sidecar written before lineage was recorded holds only the run id;
+  its run name is everything after the first `_`.
+
+#### Tokenizer fingerprint
+
+The `.tokfp` sidecar holds one line, a 16-digit hex hash of
+`tokenizer.type` (as written), `target_vocab_size`, `inter_file_boundary` and
+the name and content of the tokenizer's own files. Only these files count:
+
+| `tokenizer.type` | Files hashed |
+|---|---|
+| `only_seen_chars` (`char_seen`, `seen_chars`) | `<artifacts_dir>/char_seen.json` |
+| `bpe`, `sentencepiece`, `spm` | `<artifacts_dir>/spm.model`, `<artifacts_dir>/spm.vocab` |
+| `character` (`char`, `bytes`) | none: the config fields alone |
+| any type, `artifacts_dir` empty or not a directory | `tokenizer.bpe_vocab_file` and `tokenizer.bpe_merges_file` |
+
+Other files in `artifacts_dir` (journals, datasets, checkpoints) do not
+change it, and neither does the directory's path: the same files elsewhere
+give the same fingerprint. Before 2026-12-16 every file in `artifacts_dir`
+was hashed; sidecars written over a directory that held only the
+tokenizer's files still match.
+
+A mismatch refuses the load, naming both values:
+`tokenizer fingerprint mismatch file=<stored> runtime=<current>`. If the
+tokenizer is known to be the one the checkpoint was trained with (its files
+are unchanged, only the fingerprint rule or unrelated files changed), write
+the runtime value into the sidecar by hand; no `litnicelm` command does it,
+and `train resave_*` checks the sidecar before it saves:
+
+```bash
+ckpt="$LITNICELM_WORK_ROOT/synthetic/checkpoints/x_latest.ckpt"
+cp "$ckpt.tokfp" "$ckpt.tokfp.old"
+printf '%s\n' <runtime> > "$ckpt.tokfp"
+```
+
+Do the same for the best checkpoint. If the tokenizer did change, the
+checkpoint's token ids mean something else: retrain instead.
+
+`train fresh_overwrite` and `init_from_overwrite` replace `checkpoint.latest`
+and `checkpoint.best` only when their `.run` sidecar names this run; a missing
+or unparsable sidecar, or another run's name, is an error. Inference and
+export read `checkpoint.best`.
 
 Paths given on the command line, such as `export --out` and `--checkpoint`,
 are not expanded by the program; the shell expands `$LITNICELM_WORK_ROOT`

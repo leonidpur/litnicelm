@@ -9,6 +9,7 @@
 #include <litnicelm_utils/hash_utils.hpp>
 #include <litnicelm_utils/log.hpp>
 #include "model_events.hpp"
+#include "tokenizer_artifacts.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -271,8 +272,6 @@ std::string fingerprint_sidecar_path(const std::string &checkpoint_path) {
 }
 } // namespace
 
-namespace {
-
 std::string checkpoint_tokenizer_fingerprint(const Config &cfg) {
   namespace fs = std::filesystem;
   uint64_t hash = kFingerprintSeed;
@@ -281,12 +280,17 @@ std::string checkpoint_tokenizer_fingerprint(const Config &cfg) {
   hash_string(hash, std::to_string(cfg.tokenizer.target_vocab_size));
   hash_string(hash, cfg.tokenizer.inter_file_boundary);
 
+  // Only the tokenizer's own files in artifacts_dir: other files there
+  // (journals, datasets) must not change the fingerprint. A file is hashed by
+  // name and content, not path, so a directory that held only these files
+  // gives the fingerprint it gave when every file in it was hashed.
   std::vector<fs::path> files;
   if (!cfg.tokenizer.bpe_artifacts_dir.empty() &&
       fs::is_directory(cfg.tokenizer.bpe_artifacts_dir)) {
-    for (const auto &entry : fs::directory_iterator(cfg.tokenizer.bpe_artifacts_dir)) {
-      if (entry.is_regular_file()) {
-        files.push_back(entry.path());
+    for (const std::string &name : tokenizer_artifacts::own_file_names(cfg.tokenizer.type)) {
+      const fs::path file = fs::path(cfg.tokenizer.bpe_artifacts_dir) / name;
+      if (fs::is_regular_file(file)) {
+        files.push_back(file);
       }
     }
   } else {
@@ -308,6 +312,8 @@ std::string checkpoint_tokenizer_fingerprint(const Config &cfg) {
   oss << std::hex << std::setw(16) << std::setfill('0') << hash;
   return oss.str();
 }
+
+namespace {
 
 bool write_checkpoint_tokenizer_fingerprint(const std::string &checkpoint_path,
                                             const std::string &fingerprint,

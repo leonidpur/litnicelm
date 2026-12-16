@@ -6,6 +6,7 @@
 #include <litnicelm_utils/json_utils.hpp>
 #include <litnicelm_utils/text_io.hpp>
 #include <litnicelm_utils/log.hpp>
+#include "tokenizer_artifacts.hpp"
 #include "tokenizer_events.hpp"
 
 
@@ -22,7 +23,7 @@ namespace {
 namespace fs = std::filesystem;
 
 fs::path artifact_path(const std::string &artifacts_dir) {
-  return fs::path(artifacts_dir) / "char_seen.json";
+  return fs::path(artifacts_dir) / tokenizer_artifacts::kOnlySeenCharsFile;
 }
 
 int hex_digit(char c) {

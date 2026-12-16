@@ -34,9 +34,10 @@ def work_root() -> Path:
 # Run-config keys whose values are paths, as is_path_key in
 # src/config/config_mapper.cpp.
 PATH_KEYS = (
-    "paths.model_file_latest",
-    "paths.model_file_best",
     "paths.journal_file",
+    "checkpoint.source",
+    "checkpoint.latest",
+    "checkpoint.best",
     "tokenizer.training_corpus",
     "tokenizer.bpe_corpus_file",
     "tokenizer.artifacts_dir",

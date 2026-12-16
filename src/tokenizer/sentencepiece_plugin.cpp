@@ -5,6 +5,7 @@
 #include "sentencepiece_plugin.hpp"
 
 #include <litnicelm_utils/log.hpp>
+#include "tokenizer_artifacts.hpp"
 #include "tokenizer_events.hpp"
 
 #include <filesystem>
@@ -23,11 +24,11 @@ namespace fs = std::filesystem;
 namespace SentencePiecePluginUtils {
 #if LITNICELM_HAVE_SENTENCEPIECE
 std::string model_path_for(const std::string &artifacts_dir) {
-  return (fs::path(artifacts_dir) / "spm.model").string();
+  return (fs::path(artifacts_dir) / tokenizer_artifacts::kSentencePieceModelFile).string();
 }
 
 std::string vocab_path_for(const std::string &artifacts_dir) {
-  return (fs::path(artifacts_dir) / "spm.vocab").string();
+  return (fs::path(artifacts_dir) / tokenizer_artifacts::kSentencePieceVocabFile).string();
 }
 
 #endif

@@ -15,7 +15,7 @@ tokenizer:
   target_vocab_size: 128
   training_corpus: "${LITNICELM_WORK_ROOT}/synthetic/syntetic1.txt"
   inter_file_boundary: "\n<|book_boundary|>\n"
-  artifacts_dir: "${LITNICELM_WORK_ROOT}/synthetic"
+  artifacts_dir: "${LITNICELM_WORK_ROOT}/synthetic/tokenizer"
   bpe_vocab_file: ""
   bpe_merges_file: ""
   bpe_validation_num_threads: 1
@@ -46,8 +46,6 @@ training:
   beta2: 0.999
   eps: 0.00000001
   weight_decay: 0.01
-  incremental: true
-  dry_run: false
   num_epochs_train: 75
   num_epochs_dry_run: 2
   save_interval_epochs: 5
@@ -62,9 +60,11 @@ training:
   stop_on_nonfinite_loss: true
 
 paths:
-  model_file_latest: "${LITNICELM_WORK_ROOT}/synthetic/checkpoints/char_book_syntetic1_cpu_latest.ckpt"
-  model_file_best: "${LITNICELM_WORK_ROOT}/synthetic/checkpoints/char_book_syntetic1_cpu_best.ckpt"
   journal_file: "${LITNICELM_WORK_ROOT}/synthetic/char_book_syntetic1_cpu_journal.txt"
+
+checkpoint:
+  latest: "${LITNICELM_WORK_ROOT}/synthetic/checkpoints/char_book_syntetic1_cpu_latest.ckpt"
+  best: "${LITNICELM_WORK_ROOT}/synthetic/checkpoints/char_book_syntetic1_cpu_best.ckpt"
 
 inference:
   prompt: ""

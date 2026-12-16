@@ -366,9 +366,11 @@ def config_for(config, checkpoint, tmp):
     if not checkpoint:
         return config
     text = open(config, encoding="utf-8").read()
-    text, k = re.subn(r'(?m)^(  model_file_best: ).*$', lambda m: f'{m.group(1)}"{checkpoint}"', text)
+    # checkpoint.best: the "  best:" line inside the checkpoint: section.
+    text, k = re.subn(r'(?m)^(checkpoint:\n(?:[ \t]+.*\n|\n)*?  best: ).*$',
+                      lambda m: f'{m.group(1)}"{checkpoint}"', text)
     if k != 1:
-        raise SystemExit(f"{config}: expected one model_file_best line")
+        raise SystemExit(f"{config}: expected one checkpoint.best line")
     path = os.path.join(tmp, "eval_config.yaml")
     open(path, "w", encoding="utf-8").write(text)
     return path

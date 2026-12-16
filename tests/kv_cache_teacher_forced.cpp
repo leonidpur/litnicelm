@@ -76,7 +76,7 @@ struct Model {
     transformer = std::make_unique<Transformer>(cfg, algo, memory->tensor_store(),
                                                 nullptr, ops);
     CheckpointIO(cfg, algo, *backend, memory->data_arena(), memory->adam_state())
-        .load(cfg.paths.model_file_best);
+        .load(cfg.checkpoint.best);
     memory->sync_compute_weights();
   }
 

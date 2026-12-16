@@ -48,6 +48,13 @@ public:
   using std::runtime_error::runtime_error;
 };
 
+// The tokenizer fingerprint stored in a checkpoint's ".tokfp" sidecar: a hash
+// of tokenizer.type, target_vocab_size and inter_file_boundary, and of the
+// name and content of the tokenizer's own artifact files in artifacts_dir
+// (tokenizer_artifacts::own_file_names; other files there are ignored), or of
+// bpe_vocab_file and bpe_merges_file when artifacts_dir is not a directory.
+std::string checkpoint_tokenizer_fingerprint(const Config &cfg);
+
 // What a checkpoint restores besides the arenas.
 struct LoadedCheckpointState {
   uint64_t step = 0;   // optimizer steps taken

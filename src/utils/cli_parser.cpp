@@ -5,6 +5,7 @@
 #include "cli_parser.hpp"
 
 #include <litnicelm_utils/parse_utils.hpp>
+#include <train_mode.hpp>
 
 #include <sstream>
 #include <stdexcept>
@@ -12,7 +13,6 @@
 #include <vector>
 
 namespace {
-using parse_utils::parse_bool_or_throw;
 using parse_utils::parse_f32_or_throw;
 using parse_utils::parse_u32_or_throw;
 
@@ -64,12 +64,50 @@ void parse_probe_list_or_throw(const std::string &value, Command &cmd) {
   }
 }
 
+// Flags that duplicated the train mode: each is an error naming its
+// replacement.
+void reject_removed_train_flag(const std::string &arg) {
+  if (arg == "--incremental" || arg == "--no-incremental" ||
+      arg.rfind("--incremental=", 0) == 0) {
+    throw std::runtime_error(
+        arg + " was removed: choose the mode on the command line, e.g. "
+              "\"litnicelm train resume --config <file.yaml>\" to continue the latest "
+              "checkpoint, or train fresh_new|fresh_overwrite to start over");
+  }
+  if (arg == "--resave_checkpoint" || arg.rfind("--resave_checkpoint=", 0) == 0) {
+    throw std::runtime_error(
+        arg + " was removed: use \"litnicelm train resave_resume|resave_init_from "
+              "--config <file.yaml> --resave <path>\"");
+  }
+}
+
 void parse_train_args(const std::vector<std::string> &args, Command &cmd) {
   std::vector<std::string> positional;
   positional.reserve(args.size());
+  // Flags given that only matter when training runs.
+  std::vector<std::string> training_flags;
 
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
+    reject_removed_train_flag(arg);
+    if (arg == "--resave") {
+      if (i + 1 >= args.size()) {
+        throw std::runtime_error("--resave requires a path");
+      }
+      cmd.resave_path = args[++i];
+      continue;
+    }
+    constexpr const char *kResavePrefix = "--resave=";
+    if (arg.rfind(kResavePrefix, 0) == 0) {
+      cmd.resave_path = arg.substr(std::string(kResavePrefix).size());
+      if (cmd.resave_path.empty()) {
+        throw std::runtime_error("--resave requires a path");
+      }
+      continue;
+    }
+    if (arg.rfind("--", 0) == 0) {
+      training_flags.push_back(arg.substr(0, arg.find('=')));
+    }
     if (arg == "--do-probe") {
       cmd.runtime_flags.probe.embeddings = true;
       cmd.runtime_flags.probe.output_head = true;
@@ -96,23 +134,6 @@ void parse_train_args(const std::vector<std::string> &args, Command &cmd) {
       cmd.runtime_flags.logit = true;
       continue;
     }
-    if (arg == "--incremental") {
-      cmd.has_incremental_override = true;
-      cmd.incremental_override = true;
-      continue;
-    }
-    if (arg == "--no-incremental") {
-      cmd.has_incremental_override = true;
-      cmd.incremental_override = false;
-      continue;
-    }
-    constexpr const char *kIncrementalPrefix = "--incremental=";
-    if (arg.rfind(kIncrementalPrefix, 0) == 0) {
-      cmd.has_incremental_override = true;
-      cmd.incremental_override = parse_bool_or_throw(
-          arg.substr(std::string(kIncrementalPrefix).size()), "--incremental");
-      continue;
-    }
     if (arg == "--epochs") {
       if (i + 1 >= args.size()) {
         throw std::runtime_error("--epochs requires a value");
@@ -125,21 +146,6 @@ void parse_train_args(const std::vector<std::string> &args, Command &cmd) {
         throw std::runtime_error("--stop_after_epoch requires a value");
       }
       cmd.stop_after_epoch = parse_u32_or_throw(args[++i], "--stop_after_epoch");
-      continue;
-    }
-    if (arg == "--resave_checkpoint") {
-      if (i + 1 >= args.size()) {
-        throw std::runtime_error("--resave_checkpoint requires a path");
-      }
-      cmd.resave_checkpoint_path = args[++i];
-      continue;
-    }
-    constexpr const char *kResavePrefix = "--resave_checkpoint=";
-    if (arg.rfind(kResavePrefix, 0) == 0) {
-      cmd.resave_checkpoint_path = arg.substr(std::string(kResavePrefix).size());
-      if (cmd.resave_checkpoint_path.empty()) {
-        throw std::runtime_error("--resave_checkpoint requires a path");
-      }
       continue;
     }
     constexpr const char *kStopAfterEpochPrefix = "--stop_after_epoch=";
@@ -183,9 +189,25 @@ void parse_train_args(const std::vector<std::string> &args, Command &cmd) {
 
   if (positional.size() > 2) {
     throw std::runtime_error(
-        "Too many train arguments. Usage: ./build/litnicelm train --config <config.yaml> "
+        "Too many train arguments. Usage: ./build/litnicelm train <mode> --config <config.yaml> "
         "[train_seq_len] [batch_size] [--probe a,b] [--epochs N] [--stop_after_epoch N] [--logit] "
-        "[--incremental|--no-incremental] [--epoch_report_every N]");
+        "[--epoch_report_every N]");
+  }
+  const std::string mode = train_mode::name(cmd.train_mode);
+  if (train_mode::is_resave(cmd.train_mode)) {
+    if (cmd.resave_path.empty()) {
+      throw std::runtime_error("train " + mode + " requires --resave <path>");
+    }
+    // A resave trains nothing: a flag that shapes training would be ignored.
+    if (!training_flags.empty() || !positional.empty()) {
+      throw std::runtime_error(
+          "train " + mode + " trains nothing, so it takes no " +
+          (training_flags.empty() ? "train_seq_len/batch_size" : training_flags.front()) +
+          "; it accepts only --config, --log-config and --resave <path>");
+    }
+  } else if (!cmd.resave_path.empty()) {
+    throw std::runtime_error("--resave is only for train resave_resume and train "
+                             "resave_init_from, not train " + mode);
   }
   if (!positional.empty()) {
     cmd.train_seq_len_override = parse_u32_or_throw(positional[0], "train_seq_len");
@@ -402,26 +424,25 @@ bool CliParser::wants_help(int argc, char **argv) {
 std::string CliParser::usage_text() {
   std::ostringstream oss;
   oss << "Usage:\n"
-      << "  Train (default):\n"
-      << "    ./build/litnicelm train --config <config.yaml> [train_seq_len] [batch_size] "
-         "[--probe embeddings,output_head|--do-probe] [--epochs N|--epochs=N] "
+      << "  Train (the mode is required; nothing falls back to another mode):\n"
+      << "    ./build/litnicelm train <mode> --config <config.yaml> [train_seq_len] "
+         "[batch_size] [--probe embeddings,output_head|--do-probe] [--epochs N|--epochs=N] "
          "[--stop_after_epoch N] [--logit] "
-         "[--incremental|--no-incremental] "
          "[--epoch_report_every N|--epoch_report_every=N]\n"
-      << "    ./build/litnicelm --config <config.yaml> [train_seq_len] [batch_size] "
-         "[--probe embeddings,output_head|--do-probe] [--epochs N|--epochs=N] "
-         "[--stop_after_epoch N] [--logit] "
-         "[--incremental|--no-incremental] "
-         "[--epoch_report_every N|--epoch_report_every=N]\n"
-      << "  Resave the latest checkpoint as restored, training nothing:\n"
-      << "    ./build/litnicelm train --config <config.yaml> --incremental "
-         "--resave_checkpoint <path>\n"
-      << "  Dry run:\n"
-      << "    ./build/litnicelm dry_run --config <config.yaml> [train_seq_len] [batch_size] "
-         "[--probe embeddings,output_head|--do-probe] [--epochs N|--epochs=N] "
-         "[--stop_after_epoch N] [--logit] "
-         "[--incremental|--no-incremental] "
-         "[--epoch_report_every N|--epoch_report_every=N]\n"
+      << "    modes:\n"
+      << "      fresh_new            random init; fails if checkpoint.latest or .best exists\n"
+      << "      fresh_overwrite      random init; replaces this run's own latest and best\n"
+      << "      resume               continue checkpoint.latest; fails if it is missing or "
+         "unreadable\n"
+      << "      init_from_new        weights from checkpoint.source; fails if "
+         "checkpoint.latest or .best exists\n"
+      << "      init_from_overwrite  weights from checkpoint.source; replaces this run's own "
+         "latest and best\n"
+      << "      dry_run              random init, training.num_epochs_dry_run epochs, writes "
+         "no checkpoint\n"
+      << "  Write the state a mode loads, training nothing (for tests):\n"
+      << "    ./build/litnicelm train resave_resume|resave_init_from --config <config.yaml> "
+         "--resave <path>\n"
       << "  Inference:\n"
       << "    ./build/litnicelm infer --config <config.yaml> "
          "[--prompt TEXT] [--max_new N] [--temp X] [--top_k K] [--top_p P] [--seed N]\n"
@@ -464,8 +485,6 @@ std::string CliParser::target_name(Command::Target target) {
   switch (target) {
   case Command::Target::TRAIN:
     return "train";
-  case Command::Target::DRY_RUN:
-    return "dry_run";
   case Command::Target::TOKENIZER_TRAINING:
     return "tokenizer_training";
   case Command::Target::TOKENIZE:
@@ -493,8 +512,7 @@ Command CliParser::parse(int argc, char **argv) {
   cmd.log_config_path.clear();
   cmd.train_seq_len_override = 0;
   cmd.batch_size_override = 0;
-  cmd.has_incremental_override = false;
-  cmd.incremental_override = false;
+  cmd.train_mode = TrainMode::None;
   cmd.runtime_flags.probe.embeddings = false;
   cmd.runtime_flags.probe.output_head = false;
   cmd.runtime_flags.probe.loss = false;
@@ -506,7 +524,7 @@ Command CliParser::parse(int argc, char **argv) {
   cmd.runtime_flags.epoch_report_every = 0;
   cmd.num_epochs_override = 0;
   cmd.stop_after_epoch = 0;
-  cmd.resave_checkpoint_path.clear();
+  cmd.resave_path.clear();
   cmd.has_prompt_override = false;
   cmd.prompt.clear();
   cmd.has_max_new_override = false;
@@ -526,8 +544,10 @@ Command CliParser::parse(int argc, char **argv) {
   cmd.batch_stop.clear();
 
   size_t arg_start = 1;
+  bool has_target = false;
   if (argc > 1) {
     const std::string candidate = argv[1];
+    has_target = true;
     if (candidate == "tokenizer_training") {
       cmd.target = Command::Target::TOKENIZER_TRAINING;
       arg_start = 2;
@@ -555,15 +575,41 @@ Command CliParser::parse(int argc, char **argv) {
       cmd.target = Command::Target::EXPORT;
       arg_start = 2;
     } else if (candidate == "dry_run" || candidate == "--dry_run") {
-      cmd.target = Command::Target::DRY_RUN;
-      arg_start = 2;
+      throw std::runtime_error(candidate + " was removed: use \"litnicelm train dry_run "
+                                           "--config <file.yaml>\"");
     } else if (candidate == "train" || candidate == "--train") {
       cmd.target = Command::Target::TRAIN;
       arg_start = 2;
     } else if (candidate == "list_variants") {
       cmd.target = Command::Target::LIST_VARIANTS;
       arg_start = 2;
+    } else {
+      has_target = false;
     }
+  }
+  if (!has_target) {
+    throw std::runtime_error(
+        "a command is required, e.g. \"litnicelm train <mode> --config <file.yaml>\" "
+        "with mode " + train_mode::list() + " (see --help)");
+  }
+  if (cmd.target == Command::Target::TRAIN) {
+    // Removed flags first, so they name their replacement wherever they stand.
+    for (size_t i = arg_start; i < static_cast<size_t>(argc); ++i) {
+      reject_removed_train_flag(argv[i]);
+    }
+    std::string mode = arg_start < static_cast<size_t>(argc) ? argv[arg_start] : "";
+    if (mode.rfind("-", 0) == 0) {
+      mode.clear();  // a flag: the mode is missing
+    }
+    cmd.train_mode = train_mode::parse(mode);
+    if (cmd.train_mode == TrainMode::None) {
+      throw std::runtime_error(
+          (mode.empty() ? std::string("train needs a mode")
+                        : "train: \"" + mode + "\" is not a mode") +
+          ": litnicelm train <mode> --config <file.yaml>, with mode one of " +
+          train_mode::list());
+    }
+    ++arg_start;
   }
 
   std::vector<std::string> args;
@@ -617,7 +663,6 @@ Command CliParser::parse(int argc, char **argv) {
   case Command::Target::EXPORT:
     parse_export_args(args, cmd);
     break;
-  case Command::Target::DRY_RUN:
   case Command::Target::TRAIN:
     parse_train_args(args, cmd);
     break;

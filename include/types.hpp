@@ -64,8 +64,6 @@ struct TrainingConfig {
   float beta2;
   float eps;
   float weight_decay;
-  bool incremental;
-  bool dry_run;
   uint32_t num_epochs_train;
   uint32_t num_epochs_dry_run;
   uint32_t save_interval_epochs;
@@ -92,18 +90,21 @@ struct TrainingConfig {
   float min_lr_ratio = 0.1f;
   // Batches whose mean gradient makes one optimizer step (1: one per batch).
   uint32_t batches_per_step = 1;
-  // A checkpoint whose weights start a fresh run (empty: none): the model
-  // and tokenizer must match it; AdamW state, step, epoch, LR schedule and
-  // convergence monitor start fresh. Resuming this run's own latest
-  // checkpoint (incremental) takes precedence.
-  std::string init_from;
   DiagnosticsConfig diagnostics;
 };
 
 struct PathsConfig {
-  std::string model_file_latest;
-  std::string model_file_best;
   std::string journal_file;
+};
+
+// The run's checkpoints (YAML section `checkpoint:`). Which of them a train
+// mode reads or writes is the mode's choice (TrainModePolicy).
+struct CheckpointConfig {
+  // A checkpoint whose weights start the run (train init_from_*), only read;
+  // empty: none. The model and tokenizer must match it.
+  std::string source;
+  std::string latest;
+  std::string best;
 };
 
 struct BackendConfig {
@@ -237,6 +238,7 @@ struct Config {
   ModelAlgoRuntimeConfig model_algo;
   MemoryConfig memory;
   PathsConfig paths;
+  CheckpointConfig checkpoint;
   BackendConfig backend;
   TokenizerConfig tokenizer;
   TokenizationConfig tokenization;
@@ -268,10 +270,23 @@ struct RuntimeFlags {
   uint32_t epoch_report_every;
 };
 
+// How `train` starts and what it does: the required first argument of
+// `train` (CliParser::train_mode_names). No mode falls back to another.
+enum class TrainMode : uint8_t {
+  None,              // not a train command
+  FreshNew,          // random init; refuses if latest or best exists
+  FreshOverwrite,    // random init; replaces this run's own latest and best
+  Resume,            // continues checkpoint.latest
+  InitFromNew,       // checkpoint.source weights; refuses if latest or best exists
+  InitFromOverwrite, // checkpoint.source weights; replaces this run's own files
+  ResaveResume,      // loads as Resume, writes the state to --resave, trains nothing
+  ResaveInitFrom,    // loads as InitFrom*, writes the state to --resave, trains nothing
+  DryRun,            // random init, num_epochs_dry_run epochs, writes no checkpoint
+};
+
 struct Command {
   enum class Target {
     TRAIN,
-    DRY_RUN,
     TOKENIZER_TRAINING,
     TOKENIZE,
     INFER,
@@ -290,19 +305,18 @@ struct Command {
 
   uint32_t train_seq_len_override;
   uint32_t batch_size_override;
-  bool has_incremental_override;
-  bool incremental_override;
+  TrainMode train_mode;
   RuntimeFlags runtime_flags;
   uint32_t num_epochs_override;
   // Stop after this epoch (0: run the plan to its end); the LR schedule
   // still spans the whole plan, as in a run interrupted there.
   uint32_t stop_after_epoch;
-  // --resave_checkpoint: resume, write the restored state to this path and
-  // train nothing (empty: train as usual).
-  std::string resave_checkpoint_path;
+  // --resave: the resave modes write the loaded state to this path and train
+  // nothing (empty in every other mode).
+  std::string resave_path;
 
   // export: output directory, and a checkpoint to export instead of
-  // paths.model_file_best (empty: the best checkpoint).
+  // checkpoint.best (empty: the best checkpoint).
   std::string export_out_dir;
   std::string export_checkpoint;
 

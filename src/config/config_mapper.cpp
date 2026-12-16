@@ -130,9 +130,9 @@ const std::vector<std::string> &required_keys() {
       "model.d_ff",
       "model.max_seq_len",
       "memory.alignment_bytes",
-      "paths.model_file_latest",
-      "paths.model_file_best",
       "paths.journal_file",
+      "checkpoint.latest",
+      "checkpoint.best",
       "tokenizer.type",
       "tokenizer.target_vocab_size",
       "tokenizer.training_corpus",
@@ -151,8 +151,6 @@ const std::vector<std::string> &required_keys() {
       "training.beta2",
       "training.eps",
       "training.weight_decay",
-      "training.incremental",
-      "training.dry_run",
       "training.num_epochs_train",
       "training.num_epochs_dry_run",
       "training.save_interval_epochs",
@@ -301,19 +299,50 @@ bool map_memory_fields(const std::string &key, const std::string &value, Config 
 }
 
 bool map_paths_fields(const std::string &key, const std::string &value, Config &cfg) {
-  if (key == "paths.model_file_latest") {
-    cfg.paths.model_file_latest = value;
-    return true;
-  }
-  if (key == "paths.model_file_best") {
-    cfg.paths.model_file_best = value;
-    return true;
-  }
   if (key == "paths.journal_file") {
     cfg.paths.journal_file = value;
     return true;
   }
   return false;
+}
+
+bool map_checkpoint_fields(const std::string &key, const std::string &value,
+                           Config &cfg) {
+  if (key == "checkpoint.source") {
+    cfg.checkpoint.source = value;
+    return true;
+  }
+  if (key == "checkpoint.latest") {
+    cfg.checkpoint.latest = value;
+    return true;
+  }
+  if (key == "checkpoint.best") {
+    cfg.checkpoint.best = value;
+    return true;
+  }
+  return false;
+}
+
+// Keys whose meaning moved to the train mode or the checkpoint section: an
+// error naming the replacement, never ignored.
+void reject_removed_key(const YamlEntry &entry) {
+  static const std::vector<std::pair<std::string, std::string>> removed = {
+      {"training.incremental",
+       "choose the mode on the command line, e.g. \"litnicelm train resume --config "
+       "<file.yaml>\""},
+      {"training.dry_run", "use \"litnicelm train dry_run --config <file.yaml>\""},
+      {"training.init_from",
+       "use checkpoint.source, with \"litnicelm train init_from_new|init_from_overwrite\""},
+      {"paths.model_file_latest", "use checkpoint.latest"},
+      {"paths.model_file_best", "use checkpoint.best"},
+  };
+  for (const auto &[key, replacement] : removed) {
+    if (entry.key == key) {
+      throw std::runtime_error("Config::load_from_file: line " +
+                               std::to_string(entry.lineno) + ": " + key +
+                               " was removed: " + replacement);
+    }
+  }
 }
 
 bool map_tokenizer_fields(const std::string &key, const std::string &value, Config &cfg) {
@@ -405,14 +434,6 @@ bool map_training_fields(const std::string &key, const std::string &value, Confi
     cfg.training.weight_decay = parse_f32_or_throw(value, key);
     return true;
   }
-  if (key == "training.incremental") {
-    cfg.training.incremental = parse_bool_or_throw(value, key);
-    return true;
-  }
-  if (key == "training.dry_run") {
-    cfg.training.dry_run = parse_bool_or_throw(value, key);
-    return true;
-  }
   if (key == "training.num_epochs_train") {
     cfg.training.num_epochs_train = parse_u32_or_throw(value, key);
     return true;
@@ -484,10 +505,6 @@ bool map_training_fields(const std::string &key, const std::string &value, Confi
   }
   if (key == "training.warmup_steps") {
     cfg.training.warmup_steps = parse_u64_or_throw(value, key);
-    return true;
-  }
-  if (key == "training.init_from") {
-    cfg.training.init_from = value;
     return true;
   }
   if (key == "training.min_lr_ratio") {
@@ -846,10 +863,10 @@ bool map_logging_fields(const std::string &key, const std::string &value, Config
 // the older spellings of training_corpus and artifacts_dir.
 bool is_path_key(const std::string &key) {
   static const std::unordered_set<std::string> keys = {
-      "paths.model_file_latest",
-      "paths.model_file_best",
       "paths.journal_file",
-      "training.init_from",
+      "checkpoint.source",
+      "checkpoint.latest",
+      "checkpoint.best",
       "tokenizer.training_corpus",
       "tokenizer.bpe_corpus_file",
       "tokenizer.artifacts_dir",
@@ -888,6 +905,7 @@ void map_config_entries(const std::vector<YamlEntry> &raw_entries, Config &cfg) 
   const std::vector<YamlEntry> entries = expand_path_values(raw_entries);
   std::unordered_set<std::string> seen;
   for (const auto &entry : entries) {
+    reject_removed_key(entry);
     const bool mapped =
         map_root_fields(entry.key, entry.value, cfg) ||
         map_backend_fields(entry.key, entry.value, cfg) ||
@@ -895,6 +913,7 @@ void map_config_entries(const std::vector<YamlEntry> &raw_entries, Config &cfg) 
         map_model_algo_fields(entry.key, entry.value, cfg) ||
         map_memory_fields(entry.key, entry.value, cfg) ||
         map_paths_fields(entry.key, entry.value, cfg) ||
+        map_checkpoint_fields(entry.key, entry.value, cfg) ||
         map_tokenizer_fields(entry.key, entry.value, cfg) ||
         map_tokenization_fields(entry.key, entry.value, cfg) ||
         map_training_fields(entry.key, entry.value, cfg) ||
@@ -958,13 +977,8 @@ std::string Config::apply_command_overrides(const Command &cmd) {
     replaced.push_back("training.batch_size=" +
                        std::to_string(cmd.batch_size_override));
   }
-  if (cmd.has_incremental_override) {
-    this->training.incremental = cmd.incremental_override;
-    replaced.push_back(std::string("training.incremental=") +
-                       (cmd.incremental_override ? "true" : "false"));
-  }
   if (cmd.num_epochs_override > 0) {
-    if (cmd.target == Command::Target::DRY_RUN) {
+    if (cmd.train_mode == TrainMode::DryRun) {
       this->training.num_epochs_dry_run = cmd.num_epochs_override;
       replaced.push_back("training.num_epochs_dry_run=" +
                          std::to_string(cmd.num_epochs_override));

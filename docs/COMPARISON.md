@@ -189,7 +189,7 @@ C=conf/bench/doyle_clean_spm512_seq1024_l4_d256_b1_rope_val_cosine_e12_accum4.ya
 ./build/litnicelm encode --config "$C"
 
 # 5. The parity checkpoint: 12 epochs in FP32, best epoch exported
-./build/litnicelm train --config "$C"
+./build/litnicelm train fresh_new --config "$C"
 ./build/litnicelm export --config "$C" --out \
   "$LITNICELM_WORK_ROOT/doyle/exports/doyle_clean_spm512_seq1024_l4_d256_b1_rope_val_cosine_e12_accum4_fp32"
 

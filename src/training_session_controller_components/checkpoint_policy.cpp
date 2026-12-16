@@ -8,7 +8,7 @@
 
 #include <cmath>
 
-CheckpointPolicy::CheckpointPolicy(const Config &cfg, RunMode mode)
+CheckpointPolicy::CheckpointPolicy(const Config &cfg, TrainMode mode)
     : cfg_(cfg), mode_(mode) {}
 
 void CheckpointPolicy::apply(const ConvergenceVerdict &verdict,
@@ -18,7 +18,7 @@ void CheckpointPolicy::apply(const ConvergenceVerdict &verdict,
                              DeviceBackend &device_backend,
                              const ArenaView &data_arena,
                              const AdamStateView &adam_state) const {
-  if (mode_ == RunMode::DryRun) {
+  if (mode_ == TrainMode::DryRun) {
     return;
   }
 

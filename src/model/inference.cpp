@@ -80,7 +80,7 @@ struct InferRuntime {
 void load_weights_or_throw(InferRuntime &rt) {
   CheckpointIO(rt.cfg, rt.algo, *rt.backend, rt.memory_manager->data_arena(),
                rt.memory_manager->adam_state())
-      .load(rt.cfg.paths.model_file_best);
+      .load(rt.cfg.checkpoint.best);
   rt.memory_manager->sync_compute_weights();
 }
 

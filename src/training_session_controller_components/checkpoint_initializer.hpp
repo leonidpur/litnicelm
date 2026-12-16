@@ -11,13 +11,13 @@
 class DeviceBackend;
 class ModelAlgoFactory;
 
-// training.init_from: the source checkpoint the run's weights start from.
+// checkpoint.source: the source checkpoint the run's weights start from.
 struct InitFromRecord {
   std::string path;
   std::string sha256;  // of the source checkpoint file, as read
 };
 
-// Starts a run from another checkpoint's weights (training.init_from). The
+// Starts a run from another checkpoint's weights (checkpoint.source). The
 // source is only read: CheckpointIO::load checks its header against the
 // model (dimensions, activation, position encoding, arena sizes) and its
 // .tokfp sidecar against the tokenizer, then fills the arenas; the AdamW
@@ -35,11 +35,10 @@ public:
   // best checkpoint, or does not match the model or tokenizer.
   InitFromRecord apply(DeviceBackend &device_backend, const ArenaView &data_arena,
                        const AdamStateView &adam_state) const;
-
-private:
-  // The refusals that need no loading.
+  // The refusals that need no loading (apply runs them too).
   void check_source() const;
 
+private:
   const Config &cfg_;
   const ModelAlgoFactory &algo_;
 };
