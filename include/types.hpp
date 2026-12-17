@@ -294,6 +294,7 @@ struct Command {
     INFERLOOP,
     INFER_BATCH,
     EXPORT,
+    CAPTURE,
     LIST_VARIANTS,  // needs no config
   };
 
@@ -340,4 +341,15 @@ struct Command {
   std::string batch_prompts_file;
   std::string batch_out_file;
   std::string batch_stop;
+
+  // capture (docs/HOOKS.md): checkpoint (empty: checkpoint.best), prompts
+  // file (infer_batch escapes), --layers and --positions specs, optional
+  // override file, output directory and the number of top logits recorded.
+  std::string capture_checkpoint;
+  std::string capture_prompts_file;
+  std::string capture_layers;
+  std::string capture_positions;
+  std::string capture_override_file;
+  std::string capture_out_dir;
+  uint32_t capture_logits_top_k;
 };

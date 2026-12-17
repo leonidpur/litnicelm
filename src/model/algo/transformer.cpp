@@ -50,6 +50,13 @@ void Transformer::set_diagnostics(TrainingDiagnosticsController *diagnostics) {
   positionEncoding_->set_diagnostics(diagnostics);
 }
 
+void Transformer::set_forward_hooks(IForwardHooks *hooks) {
+  checker().check(CheckKind::Contract,
+                  hooks == nullptr || gradientStore_ == nullptr, "Transformer",
+                  "forward hooks are for inference only (model has a gradient store)");
+  hooks_ = hooks;
+}
+
 void Transformer::check_contract() const {
   const int64_t model_dim = static_cast<int64_t>(cfg_.model.d_model);
   const int64_t vocab_size =
@@ -70,6 +77,10 @@ void Transformer::forward(const TensorView &ids, TensorView &logits,
       TensorContracts::check_ids_bs(ids, max_seq_len, "Transformer");
   const int64_t batch_size = dims.batch_size;
   const int64_t seq_len = dims.seq_len;
+  if (hooks_ != nullptr) {
+    checker().check(CheckKind::Contract, first_position == 0, "Transformer",
+                    "forward hooks need a full-prompt forward (first_position 0)");
+  }
   TensorContracts::check_logits_bsv(logits, batch_size, seq_len,
                                     vocab_size, "Transformer", "logits");
 
@@ -80,6 +91,9 @@ void Transformer::forward(const TensorView &ids, TensorView &logits,
   ops_.embedding_lookup(tok_emb, ids, X);
   positionEncoding_->apply_to_input(X, first_position);
   cache_x0_ = X;
+  if (hooks_ != nullptr) {
+    hooks_->after_residual(0, X);
+  }
 
   TensorView report_Y = tensorStore_.temp_tr_Y(batch_size, seq_len);
   observer_->init_tensors_xy_ready(X, report_Y, tok_emb);
@@ -90,6 +104,9 @@ void Transformer::forward(const TensorView &ids, TensorView &logits,
     observer_->on_layer_start(static_cast<int>(l));
     layers_[l].forward(X, Y, first_position);
     observer_->on_layer_end(static_cast<int>(l));
+    if (hooks_ != nullptr) {
+      hooks_->after_residual(static_cast<int>(l) + 1, Y);
+    }
     X = Y;
   }
 

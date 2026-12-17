@@ -6,6 +6,7 @@
 
 #include "hf_exporter.hpp"
 #include <inference.hpp>
+#include "interp/capture_mode.hpp"
 #include "program_terminal.hpp"
 #include "composition/variant_catalog.hpp"
 #include "trainer.hpp"
@@ -29,6 +30,11 @@ int CommandExecutor::run(const Command &cmd, const Config &cfg) {
                                 cmd.batch_stop);
   case Command::Target::EXPORT:
     return HfExporter::run(cfg, {cmd.export_out_dir, cmd.export_checkpoint});
+  case Command::Target::CAPTURE:
+    return run_capture_mode(cfg, {cmd.config_path, cmd.capture_checkpoint,
+                                  cmd.capture_prompts_file, cmd.capture_layers,
+                                  cmd.capture_positions, cmd.capture_override_file,
+                                  cmd.capture_out_dir, cmd.capture_logits_top_k});
   case Command::Target::TRAIN:
     return Trainer::train_entry_point(cfg, cmd);
   case Command::Target::LIST_VARIANTS:

@@ -6,6 +6,7 @@
 
 #include <config.hpp>
 #include "gradient_store.hpp"
+#include "i_forward_hooks.hpp"
 #include "position_encoding/i_position_encoding.hpp"
 #include "composition/model_algo_config.hpp"
 #include "composition/model_algo_factory.hpp"
@@ -46,6 +47,10 @@ public:
               const Ops &ops);
   void set_observer(ITrainingObserver *observer);
   void set_diagnostics(TrainingDiagnosticsController *diagnostics);
+  // Residual-stream hooks for inference (nullptr: off, the default).
+  // Refused for a model built with a gradient store (training). While set,
+  // forward() refuses first_position != 0 (KV-cache decode steps).
+  void set_forward_hooks(IForwardHooks *hooks);
 
   // ids: [B, S] semantically. Inference may use batch size 1.
   // logits: [B, S, V]
@@ -68,6 +73,7 @@ private:
   GradientStore *gradientStore_ = nullptr;
   const Ops &ops_;
   TrainingDiagnosticsController *diagnostics_ = nullptr;
+  IForwardHooks *hooks_ = nullptr;
   std::unique_ptr<IOutputHead> outputHead_;
 
   std::vector<TransformerLayer> layers_;

@@ -27,6 +27,7 @@ file(GLOB MODEL_SOURCES CONFIGURE_DEPENDS
     src/model/algo/output_head/*.cpp
     src/model/algo/position_encoding/*.cpp
     src/model/memory/*.cpp
+    src/model/interp/*.cpp
     src/model/backend/*.cpp
     src/observers/*.cpp
     src/training_session_controller_components/*.cpp
@@ -517,6 +518,35 @@ add_test(NAME infer_batch_e2e
                  ${INFER_BATCH_E2E_PLUGIN}
                  ${CMAKE_CURRENT_BINARY_DIR}/infer_batch_e2e_tmp)
 set_tests_properties(infer_batch_e2e PROPERTIES LABELS e2e TIMEOUT 120)
+
+# capture (docs/HOOKS.md): residual-stream capture and override checked
+# against the exported weights; CPU fp32, CUDA fp32 and bf16_mixed (about
+# 20 s each).
+add_test(NAME capture_e2e_cpu
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/capture_e2e.sh
+                 $<TARGET_FILE:litnicelm>
+                 $<TARGET_FILE:litnice_backend_cpu>
+                 ${CMAKE_CURRENT_BINARY_DIR}/capture_e2e_cpu_tmp fp32)
+set_tests_properties(capture_e2e_cpu PROPERTIES LABELS e2e TIMEOUT 180)
+if(TARGET litnice_backend_cublas_plugin)
+  foreach(precision fp32 bf16_mixed)
+    add_test(NAME capture_e2e_cuda_${precision}
+             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/capture_e2e.sh
+                     $<TARGET_FILE:litnicelm>
+                     $<TARGET_FILE:litnice_backend_cublas_plugin>
+                     ${CMAKE_CURRENT_BINARY_DIR}/capture_e2e_cuda_${precision}_tmp
+                     ${precision})
+    set_tests_properties(capture_e2e_cuda_${precision} PROPERTIES LABELS e2e
+                                                                TIMEOUT 180)
+  endforeach()
+endif()
+
+# Capture specs: --layers, --positions and the override file format.
+add_executable(litnice_hook_spec_test tests/hook_spec_test.cpp)
+target_include_directories(litnice_hook_spec_test PRIVATE src/model)
+target_link_libraries(litnice_hook_spec_test PRIVATE litnice_core)
+add_test(NAME hook_spec
+         COMMAND litnice_hook_spec_test ${CMAKE_CURRENT_BINARY_DIR}/hook_spec_test_tmp)
 
 # checkpoint.source: weights from another checkpoint, refusals, and resume
 # after init_from (about 20 s).

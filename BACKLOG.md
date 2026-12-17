@@ -260,3 +260,11 @@ open: training and validation logits (deliberately not changed).
   checkpoint of the `synthetic/` tokenizer. It now hashes only the
   tokenizer's own files; 83995f8 also moved the syntetic1 tokenizer to
   `synthetic/tokenizer/`.
+
+## Found during the forward hooks work (docs/HOOKS.md)
+
+- **Stale includes in `src/model/inference.cpp`.** After `InferRuntime` moved
+  to `infer_runtime.{hpp,cpp}`, `inference.cpp` still includes
+  `checkpoint.hpp`, `dataset.hpp`, `memory/inference_memory_manager.hpp` and
+  `tokenizer_factory.hpp`, which only the moved code used. The move kept them
+  so it stays a pure move; drop them in a cleanup.

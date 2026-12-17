@@ -10,6 +10,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -414,6 +415,64 @@ void parse_export_args(const std::vector<std::string> &args, Command &cmd) {
   }
 }
 
+// capture --prompts_file <path> --layers SPEC --positions SPEC --out <dir>
+// [--checkpoint <path>] [--override_file <path>] [--logits_top_k K]
+void parse_capture_args(const std::vector<std::string> &args, Command &cmd) {
+  std::string top_k;
+  const std::vector<std::pair<std::string, std::string *>> flags = {
+      {"--prompts_file", &cmd.capture_prompts_file},
+      {"--layers", &cmd.capture_layers},
+      {"--positions", &cmd.capture_positions},
+      {"--out", &cmd.capture_out_dir},
+      {"--checkpoint", &cmd.capture_checkpoint},
+      {"--override_file", &cmd.capture_override_file},
+      {"--logits_top_k", &top_k}};
+  const std::string usage =
+      ". Usage: ./build/litnicelm capture --config <config.yaml> --prompts_file <path> "
+      "--layers SPEC --positions SPEC --out <dir> [--checkpoint <path>] "
+      "[--override_file <path>] [--logits_top_k K]";
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string &arg = args[i];
+    std::string *field = nullptr;
+    for (const auto &[f, target] : flags) {
+      if (arg == f) {
+        if (i + 1 >= args.size()) {
+          throw std::runtime_error(f + " requires a value");
+        }
+        field = target;
+        *field = args[++i];
+        break;
+      }
+      if (arg.rfind(f + "=", 0) == 0) {
+        field = target;
+        *field = arg.substr(f.size() + 1);
+        break;
+      }
+    }
+    if (field == nullptr) {
+      throw std::runtime_error("capture: unknown argument " + arg + usage);
+    }
+  }
+  if (cmd.capture_prompts_file.empty() || cmd.capture_layers.empty() ||
+      cmd.capture_positions.empty() || cmd.capture_out_dir.empty()) {
+    throw std::runtime_error(
+        "capture requires --prompts_file, --layers, --positions and --out" + usage);
+  }
+  if (!top_k.empty()) {
+    size_t used = 0;
+    unsigned long v = 0;
+    try {
+      v = std::stoul(top_k, &used);
+    } catch (const std::exception &) {
+      used = 0;
+    }
+    if (used != top_k.size() || v == 0 || top_k[0] == '-') {
+      throw std::runtime_error("--logits_top_k must be a positive integer, got " + top_k);
+    }
+    cmd.capture_logits_top_k = static_cast<uint32_t>(v);
+  }
+}
+
 } // namespace
 
 bool CliParser::wants_help(int argc, char **argv) {
@@ -460,6 +519,11 @@ std::string CliParser::usage_text() {
       << "  Export to a Hugging Face model directory:\n"
       << "    ./build/litnicelm export --config <config.yaml> --out <dir> "
          "[--checkpoint <path>]\n"
+      << "  Capture (and override) the residual stream, full-prompt forward only "
+         "(docs/HOOKS.md):\n"
+      << "    ./build/litnicelm capture --config <config.yaml> --prompts_file <path> "
+         "--layers 0-8|all --positions -1[,...] --out <dir> [--checkpoint <path>] "
+         "[--override_file <path>] [--logits_top_k K]\n"
       << "  List model algorithm variants and presets:\n"
       << "    ./build/litnicelm list_variants\n"
       << "  Train tokenizer artifacts:\n"
@@ -497,6 +561,8 @@ std::string CliParser::target_name(Command::Target target) {
     return "inferloop";
   case Command::Target::INFER_BATCH:
     return "infer_batch";
+  case Command::Target::CAPTURE:
+    return "capture";
   case Command::Target::EXPORT:
     return "export";
   case Command::Target::LIST_VARIANTS:
@@ -542,6 +608,13 @@ Command CliParser::parse(int argc, char **argv) {
   cmd.batch_prompts_file.clear();
   cmd.batch_out_file.clear();
   cmd.batch_stop.clear();
+  cmd.capture_checkpoint.clear();
+  cmd.capture_prompts_file.clear();
+  cmd.capture_layers.clear();
+  cmd.capture_positions.clear();
+  cmd.capture_override_file.clear();
+  cmd.capture_out_dir.clear();
+  cmd.capture_logits_top_k = 10;
 
   size_t arg_start = 1;
   bool has_target = false;
@@ -573,6 +646,9 @@ Command CliParser::parse(int argc, char **argv) {
       arg_start = 2;
     } else if (candidate == "export") {
       cmd.target = Command::Target::EXPORT;
+      arg_start = 2;
+    } else if (candidate == "capture") {
+      cmd.target = Command::Target::CAPTURE;
       arg_start = 2;
     } else if (candidate == "dry_run" || candidate == "--dry_run") {
       throw std::runtime_error(candidate + " was removed: use \"litnicelm train dry_run "
@@ -662,6 +738,9 @@ Command CliParser::parse(int argc, char **argv) {
     break;
   case Command::Target::EXPORT:
     parse_export_args(args, cmd);
+    break;
+  case Command::Target::CAPTURE:
+    parse_capture_args(args, cmd);
     break;
   case Command::Target::TRAIN:
     parse_train_args(args, cmd);
