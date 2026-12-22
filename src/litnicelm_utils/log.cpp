@@ -150,10 +150,23 @@ ScopedLogger::ScopedLogger(ILogger &logger) : previous_(::logger()) {
 
 ScopedLogger::~ScopedLogger() { set_logger(previous_); }
 
+// The C constants of plugin_log_c.h are the EventType values.
+static_assert(LITNICELM_LOG_INFO == static_cast<unsigned>(EventType::Info));
+static_assert(LITNICELM_LOG_WARNING == static_cast<unsigned>(EventType::Warning));
+static_assert(LITNICELM_LOG_ERROR == static_cast<unsigned>(EventType::Error));
+static_assert(LITNICELM_LOG_PROBE == static_cast<unsigned>(EventType::Probe));
+static_assert(LITNICELM_LOG_HISTORY == static_cast<unsigned>(EventType::History));
+static_assert(static_cast<unsigned>(EventType::Count) == 5u,
+              "a new EventType needs a LITNICELM_LOG_* constant in plugin_log_c.h");
+
 extern "C" void litnicelm_log(uint8_t type, const char *name, const char *prefix,
                               const char *color, const char *appendix) {
   try {
-    const EventDef def{name != nullptr ? name : "", static_cast<EventType>(type),
+    // An unknown type is logged as an Error: it must never index past routes_.
+    const EventType event_type = type < static_cast<uint8_t>(EventType::Count)
+                                     ? static_cast<EventType>(type)
+                                     : EventType::Error;
+    const EventDef def{name != nullptr ? name : "", event_type,
                        prefix != nullptr ? prefix : "", color};
     logger().log(def, appendix != nullptr ? appendix : "");
   } catch (...) {

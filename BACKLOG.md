@@ -268,3 +268,11 @@ open: training and validation logits (deliberately not changed).
   `checkpoint.hpp`, `dataset.hpp`, `memory/inference_memory_manager.hpp` and
   `tokenizer_factory.hpp`, which only the moved code used. The move kept them
   so it stays a pure move; drop them in a cleanup.
+
+## Found during the plugin SDK work (docs/PLUGINS.md, 2026-12-22)
+
+- **Unoptimized default build.** With no `CMAKE_BUILD_TYPE` (as in `build/`),
+  `hooks_e2e_cpu` and `plugin_sdk` exceed their timeouts (240 s and 300 s): the
+  tiny model trains at about 66 s per epoch, against seconds in Release.
+  Default the build type to Release, or document `-DCMAKE_BUILD_TYPE=Release`
+  for ctest.

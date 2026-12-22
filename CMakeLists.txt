@@ -127,7 +127,6 @@ add_subdirectory(src/backend_libs/cuda_cublas_plugin)
 add_subdirectory(src/tracking_libs/journal)
 add_subdirectory(src/tracking_libs/runs)
 add_subdirectory(src/tracking_libs/tensorboard)
-add_subdirectory(src/hook_libs/interp)
 
 # Build main executable using the path-referenced main.cpp
 add_executable(litnicelm ${MAIN_SOURCE})
@@ -149,6 +148,9 @@ target_link_libraries(litnicelm PRIVATE litnice_core)
 # Loaded at runtime from the executable's directory when no tracking sinks are
 # configured.
 add_dependencies(litnicelm litnice_tracking_journal)
+
+# The out-of-tree plugin SDK: `cmake --install` (docs/PLUGINS.md).
+include(cmake/plugin_sdk.cmake)
 
 # Op-level tests, run once per available backend plugin: ctest --test-dir build
 enable_testing()
@@ -523,9 +525,9 @@ add_test(NAME infer_batch_e2e
                  ${CMAKE_CURRENT_BINARY_DIR}/infer_batch_e2e_tmp)
 set_tests_properties(infer_batch_e2e PROPERTIES LABELS e2e TIMEOUT 120)
 
-# Forward-hook plugins (docs/HOOKS.md): the interp plugin through infer_batch,
-# checked against the exported weights, the host's call sequence with a fake
-# plugin, and the refusals; CPU fp32, CUDA fp32 and bf16_mixed (about 25 s each).
+# Forward-hook host (docs/HOOKS.md), with a recording fake plugin: the call
+# sequence, the gateway from a real run, the output unchanged, and the
+# refusals; CPU fp32, CUDA fp32 and bf16_mixed.
 foreach(variant fake fake_bad_abi fake_nosym)
   add_library(litnice_hooks_${variant} SHARED tests/fake_hooks_plugin.cpp)
   target_include_directories(litnice_hooks_${variant} PRIVATE
@@ -534,7 +536,6 @@ endforeach()
 target_compile_definitions(litnice_hooks_fake_bad_abi PRIVATE FAKE_ABI=999u)
 target_compile_definitions(litnice_hooks_fake_nosym PRIVATE FAKE_NO_SYMBOL)
 set(HOOKS_E2E_PLUGINS
-    $<TARGET_FILE:litnice_hooks_interp>
     $<TARGET_FILE:litnice_hooks_fake>
     $<TARGET_FILE:litnice_hooks_fake_bad_abi>
     $<TARGET_FILE:litnice_hooks_fake_nosym>)
@@ -558,51 +559,6 @@ if(TARGET litnice_backend_cublas_plugin)
                                                               TIMEOUT 240)
   endforeach()
 endif()
-
-# The offline logit lens (tools/interp, docs/LOGIT_LENS.md): Python unit
-# tests and an end-to-end run (capture, export, lens) on CPU and CUDA fp32.
-# Registered only when the repository's .venv imports numpy and safetensors;
-# otherwise one test reports SKIPPED.
-set(LOGIT_LENS_PYTHON ${CMAKE_CURRENT_SOURCE_DIR}/.venv/bin/python3)
-set(LOGIT_LENS_PY_OK FALSE)
-if(EXISTS ${LOGIT_LENS_PYTHON})
-  execute_process(COMMAND ${LOGIT_LENS_PYTHON} -c "import numpy, safetensors.numpy"
-                  RESULT_VARIABLE LOGIT_LENS_PY_RC OUTPUT_QUIET ERROR_QUIET)
-  if(LOGIT_LENS_PY_RC EQUAL 0)
-    set(LOGIT_LENS_PY_OK TRUE)
-  endif()
-endif()
-if(LOGIT_LENS_PY_OK)
-  add_test(NAME logit_lens_py_unit
-           COMMAND ${LOGIT_LENS_PYTHON} -I -m unittest discover -s interp/tests -t .
-           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tools)
-  set(LOGIT_LENS_BACKENDS cpu)
-  if(TARGET litnice_backend_cublas_plugin)
-    list(APPEND LOGIT_LENS_BACKENDS cublas_plugin)
-  endif()
-  foreach(backend ${LOGIT_LENS_BACKENDS})
-    add_test(NAME logit_lens_e2e_${backend}
-             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/logit_lens_e2e.sh
-                     $<TARGET_FILE:litnicelm>
-                     $<TARGET_FILE:litnice_backend_${backend}>
-                     $<TARGET_FILE:litnice_hooks_interp>
-                     ${LOGIT_LENS_PYTHON}
-                     ${CMAKE_CURRENT_SOURCE_DIR}/tools
-                     ${CMAKE_CURRENT_BINARY_DIR}/logit_lens_e2e_${backend}_tmp)
-    set_tests_properties(logit_lens_e2e_${backend} PROPERTIES LABELS e2e TIMEOUT 240
-                                                              SKIP_RETURN_CODE 77)
-  endforeach()
-else()
-  add_test(NAME logit_lens
-           COMMAND sh -c "echo 'SKIPPED: .venv lacks numpy and safetensors (tools/interp)'; exit 77")
-  set_tests_properties(logit_lens PROPERTIES SKIP_RETURN_CODE 77)
-endif()
-
-# The interp plugin's capture specs: layers, positions.
-add_executable(litnice_hook_spec_test tests/hook_spec_test.cpp
-                                      src/hook_libs/interp/hook_spec.cpp)
-target_include_directories(litnice_hook_spec_test PRIVATE src/hook_libs/interp)
-add_test(NAME hook_spec COMMAND litnice_hook_spec_test)
 
 # The core gateway for plugins (docs/PLUGINS.md): each op and each refusal,
 # on the CPU backend and, when built, the cuBLAS plugin.
@@ -702,6 +658,15 @@ add_executable(litnicelm_plugin_log_test tests/plugin_log_test.cpp)
 target_link_libraries(litnicelm_plugin_log_test PRIVATE litnicelm_utils dl)
 add_test(NAME plugin_log
          COMMAND litnicelm_plugin_log_test $<TARGET_FILE:litnicelm_fake_log_plugin>)
+
+# The plugin SDK is complete: installed to a temporary prefix, it alone builds
+# the fake hooks plugins (C API) and the fake log plugin (utils), and the
+# SDK-built fakes pass hooks_e2e with the installed host.
+add_test(NAME plugin_sdk
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/plugin_sdk_test.sh
+                 ${CMAKE_CURRENT_BINARY_DIR}
+                 ${CMAKE_CURRENT_BINARY_DIR}/plugin_sdk_test_tmp)
+set_tests_properties(plugin_sdk PROPERTIES LABELS e2e TIMEOUT 300)
 
 # Experiment-tracking plugin loading, against fake tracking plugins.
 foreach(variant fake fake2 fake_bad_abi)

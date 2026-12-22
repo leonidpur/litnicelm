@@ -90,5 +90,64 @@ typedef struct LitniceCoreGatewayV1 {
   backend observer;
 - the gateway freeing allocations a plugin left.
 
-`hooks_e2e_*` runs the same interp plugin binary on CPU fp32, CUDA fp32 and
-CUDA bf16_mixed, and has the fake plugin probe the gateway from a real run.
+`hooks_e2e_*` runs the fake hooks plugin on CPU fp32, CUDA fp32 and CUDA
+bf16_mixed, and has it probe the gateway from a real run.
+
+## Building plugins out of tree
+
+`cmake --install` installs a plugin SDK: the ABI headers, the litnicelm host
+built at the same commit, and a CMake package.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+cmake --install build --component plugin_sdk --prefix /opt/litnicelm-sdk
+```
+
+| path under the prefix | what |
+|---|---|
+| `include/litnicelm/c_api/` | the C ABI: `hooks_plugin_api.h`, `litnice_core_gateway.h`, `tracking_plugin_api.h`, `litnicelm_utils/tensor_view_struct.h`, `litnicelm_utils/plugin_log_c.h` |
+| `include/litnicelm/utils/` | the C++ `litnicelm_utils` headers |
+| `lib/litnicelm/` | `litnicelm`, `liblitnicelm_utils.so`, the journal sink, the backend plugins built |
+| `lib/cmake/LitnicelmPluginSDK/` | `find_package(LitnicelmPluginSDK)` |
+
+Headers are listed one by one in `cmake/plugin_sdk.cmake`. A new
+`litnicelm_utils` header fails the configure step until it is placed in the
+C API list or the C++ list. Backend plugins are not covered: their ABI is the
+C++ header `src/model/backend/backend_plugin_api.hpp`.
+
+The package has two components:
+
+- **`c_api`** (the default) gives **`Litnicelm::plugin_c_api`**, the C headers
+  only. A plugin built against it depends on the ABI versions and nothing
+  else, so it keeps working across public commits while those versions are
+  unchanged. It logs through `litnicelm_log()` (`plugin_log_c.h`), which the
+  host process exports: the plugin calls it without linking anything.
+- **`utils`** gives **`Litnicelm::utils`**, `liblitnicelm_utils.so` and its C++
+  headers, as the in-tree backend and test plugins use them. Its ABI is C++ and has no version,
+  so **rebuild against each public commit**.
+
+```cmake
+find_package(LitnicelmPluginSDK REQUIRED COMPONENTS c_api)
+add_library(my_hooks SHARED my_hooks.cpp)
+target_link_libraries(my_hooks PRIVATE Litnicelm::plugin_c_api)
+```
+
+The package sets `LITNICELM_HOOKS_ABI_VERSION`,
+`LITNICELM_CORE_GATEWAY_ABI_VERSION`, `LITNICELM_TRACKING_ABI_VERSION`
+(read from the headers), `LITNICELM_SDK_COMMIT` and `LITNICELM_SDK_DIRTY`
+(taken at install time), `LITNICELM_EXECUTABLE` and `LITNICELM_RUNTIME_DIR`.
+The installed host finds its libraries through `$ORIGIN`. Pass
+`$LITNICELM_RUNTIME_DIR/liblitnice_backend_cpu.so` as `backend.library` to run
+it on the CPU.
+
+**Compatibility.** The host refuses a plugin whose `abi_version` differs from
+its own before calling it (`ABI mismatch in <plugin> (expected N, got M)`).
+Rebuild when an ABI version changes, when `plugin_log_c.h` changes, or for
+another libstdc++ or CUDA major version.
+
+The `plugin_sdk` test (`tests/plugin_sdk_test.sh`) checks that the SDK is
+complete. It installs the SDK to a temporary prefix and checks that the C API
+directory holds exactly the C headers and that they compile as C99 and as C++.
+It then builds copies of the fake hooks plugins (`plugin_c_api`) and the fake
+log plugin (`utils`) with `find_package` alone, and runs `hooks_e2e.sh` with
+the installed host and the SDK-built fakes.

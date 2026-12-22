@@ -414,6 +414,13 @@ Setup, results, limitations and reproduction are in
 [docs/REASONING_WORLD.md](docs/REASONING_WORLD.md); evidence is in
 [docs/CLAIMS.md](docs/CLAIMS.md), C25–C30.
 
+## Analysis Plugins
+
+Residual capture and the logit lens look inside a trained model: at which
+layer the answer forms, and how sure each depth is. They plug in through
+`--hooks` and the plugin SDK, and they are distributed separately. See
+[docs/ANALYSIS_PLUGINS.md](docs/ANALYSIS_PLUGINS.md).
+
 ## Repository Layout
 
 ```text

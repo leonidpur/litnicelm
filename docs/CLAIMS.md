@@ -2,7 +2,9 @@
 
 Every public statement about LitniceLM should be traceable to a precise entry
 here. Each entry records its conditions, verification basis, evidence, and a
-reproduction command. Speed and memory entries (C6-C10) come from one
+reproduction command. Only claims that can be reproduced from this repository
+alone are entered here; results that need separately distributed plugins are
+not claims (they may appear as labelled illustrations). Speed and memory entries (C6-C10) come from one
 locked-clock publication run; each lists its evidence.
 
 **Command syntax (2026-12-16).** The reproduce commands and config keys below

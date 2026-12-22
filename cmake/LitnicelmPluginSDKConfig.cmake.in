@@ -1,0 +1,58 @@
+# LitnicelmPluginSDK: what a litnicelm plugin needs, installed by
+# `cmake --install` (docs/PLUGINS.md, "Building plugins out of tree").
+#
+# Components:
+#   c_api  (default) Litnicelm::plugin_c_api: the C plugin ABI headers only.
+#          Stable across commits while the ABI versions below are unchanged.
+#   utils  Litnicelm::utils: liblitnicelm_utils.so and its C++ headers, for
+#          the public plugins. Its ABI is C++ and unversioned: rebuild against
+#          each public commit.
+#
+# Variables: LITNICELM_HOOKS_ABI_VERSION, LITNICELM_CORE_GATEWAY_ABI_VERSION,
+# LITNICELM_TRACKING_ABI_VERSION, LITNICELM_SDK_COMMIT, LITNICELM_SDK_DIRTY,
+# LITNICELM_EXECUTABLE (the host built at that commit), LITNICELM_RUNTIME_DIR
+# (its directory, with liblitnice_backend_cpu.so and the other runtime
+# libraries).
+
+set(LITNICELM_HOOKS_ABI_VERSION @LITNICELM_HOOKS_ABI_VERSION@)
+set(LITNICELM_CORE_GATEWAY_ABI_VERSION @LITNICELM_CORE_GATEWAY_ABI_VERSION@)
+set(LITNICELM_TRACKING_ABI_VERSION @LITNICELM_TRACKING_ABI_VERSION@)
+
+get_filename_component(_litnicelm_prefix "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+include("${CMAKE_CURRENT_LIST_DIR}/LitnicelmPluginSDKCommit.cmake")
+set(LITNICELM_RUNTIME_DIR "${_litnicelm_prefix}/lib/litnicelm")
+set(LITNICELM_EXECUTABLE "${LITNICELM_RUNTIME_DIR}/litnicelm")
+
+set(_litnicelm_components ${${CMAKE_FIND_PACKAGE_NAME}_FIND_COMPONENTS})
+if(NOT _litnicelm_components)
+  set(_litnicelm_components c_api)
+endif()
+
+foreach(_litnicelm_c IN LISTS _litnicelm_components)
+  if(NOT _litnicelm_c MATCHES "^(c_api|utils)$")
+    set(${CMAKE_FIND_PACKAGE_NAME}_FOUND FALSE)
+    set(${CMAKE_FIND_PACKAGE_NAME}_NOT_FOUND_MESSAGE
+        "unknown component '${_litnicelm_c}' (known: c_api, utils)")
+    return()
+  endif()
+  set(${CMAKE_FIND_PACKAGE_NAME}_${_litnicelm_c}_FOUND TRUE)
+endforeach()
+
+if(NOT TARGET Litnicelm::plugin_c_api)
+  add_library(Litnicelm::plugin_c_api INTERFACE IMPORTED)
+  set_target_properties(Litnicelm::plugin_c_api PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "${_litnicelm_prefix}/include/litnicelm/c_api")
+endif()
+
+if("utils" IN_LIST _litnicelm_components AND NOT TARGET Litnicelm::utils)
+  add_library(Litnicelm::utils SHARED IMPORTED)
+  set_target_properties(Litnicelm::utils PROPERTIES
+      IMPORTED_LOCATION "${LITNICELM_RUNTIME_DIR}/liblitnicelm_utils.so"
+      IMPORTED_SONAME "liblitnicelm_utils.so"
+      INTERFACE_INCLUDE_DIRECTORIES "${_litnicelm_prefix}/include/litnicelm/utils"
+      INTERFACE_LINK_LIBRARIES Litnicelm::plugin_c_api)
+endif()
+
+unset(_litnicelm_c)
+unset(_litnicelm_components)
+unset(_litnicelm_prefix)

@@ -6,22 +6,12 @@
 
 // Logging for plugins: one C function that logs through the program's logger
 // (a single instance in liblitnicelm_utils.so), so no C++ types cross the
-// plugin boundary. It never throws.
+// plugin boundary. It never throws. The function is declared in
+// plugin_log_c.h, the pure C form for plugins built outside this tree.
 
-#include <stdint.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-// type: an EventType value. name, prefix and appendix: NUL-terminated text.
-// color: an ANSI color code, or NULL for the type's default.
-void litnicelm_log(uint8_t type, const char *name, const char *prefix,
-                   const char *color, const char *appendix);
+#include "litnicelm_utils/plugin_log_c.h"
 
 #ifdef __cplusplus
-}
-
 #include "litnicelm_utils/log.hpp"
 
 #include <string>

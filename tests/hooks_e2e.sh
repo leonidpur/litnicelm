@@ -3,38 +3,35 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # https://github.com/leonidpur/litnicelm
 
-# Forward-hook plugins end to end (docs/HOOKS.md). Trains a tiny 2-layer
-# character model (learned positions, then rope) in FP32, exports it, and
-# with the given backend and precision checks:
-#   interp plugin, through `infer_batch --max_new 1 --hooks` (capture_check.py):
-#     (b) point n_layers -> ln_f + lm_head (Python, FP32 safetensors) gives the
-#         engine's logits: point n is the pre-LN_f hidden; all points distinct;
-#     (e) point 0 = the embedding rows (+ learned position rows);
-#     capture twice is byte-identical; the generated text with the plugin
-#     equals the text without hooks; positions "all" over ragged prompts
-#     (4..16 tokens) with the data size logged before the run and max_bytes
-#     at exactly that size;
-#   the host, with a recording fake plugin: the call sequence of `infer`
-#     (kv_cache on and off) and `infer_batch` (prompt index, passes), and the
-#     output unchanged by the attached observer;
-#   the refusals: missing / symbol-less / wrong-ABI plugin, flag pairing,
-#     --hooks on other commands, duplicate and unknown option keys, max_new,
-#     a prompt over the context, a non-empty out, a position outside a
-#     prompt and data over max_bytes (both before the run, no out directory
-#     left), and a plugin error mid-run.
+# The forward-hook host end to end (docs/HOOKS.md), with the recording fake
+# plugin (tests/fake_hooks_plugin.cpp). Trains a tiny 2-layer character model
+# (learned positions) in FP32, exports it and, with the given backend and
+# precision, checks:
+#   the host's call sequence: `infer` (kv_cache on and off) and `infer_batch`
+#     (prompt index, passes), the context's plugin path, sha256 and prompt
+#     lengths, and the output unchanged by the attached plugin (infer and
+#     infer_batch, byte-identical);
+#   the tensors the host hands the plugin (hooks_dump_check.py, against the
+#     export): point 0 = wte[id] + wpe[pos], and point n_layers through ln_f
+#     and lm_head gives the on_pass_end logits, at the last position of every
+#     pass (infer_batch prompt passes, infer KV-cached decode passes);
+#   the core gateway from a real run: an unknown op and a COPY into the
+#     residual are refused, and the run goes on;
+#   the refusals: missing / symbol-less / wrong-ABI plugin, flag pairing, a
+#     missing options file, --hooks on other commands, a duplicate option key,
+#     a plugin's create() error, a prompt over the context, and a plugin error
+#     mid-run; a plugin refused after dlopen is unloaded.
 #
 # Usage: hooks_e2e.sh <litnicelm> <backend plugin .so> <tmp dir> <fp32|bf16_mixed>
-#                     <interp .so> <fake .so> <fake_bad_abi .so> <fake_nosym .so>
+#                     <fake .so> <fake_bad_abi .so> <fake_nosym .so>
 set -u
 BIN=$1
 PLUGIN=$2
 TMP=$3
 PRECISION=$4
-INTERP=$5
-FAKE=$6
-FAKE_BAD_ABI=$7
-FAKE_NOSYM=$8
-CHECK="python3 $(dirname "$0")/capture_check.py"
+FAKE=$5
+FAKE_BAD_ABI=$6
+FAKE_NOSYM=$7
 EPOCHS=4
 
 rm -rf "$TMP"
@@ -157,83 +154,20 @@ if ! "$BIN" tokenizer_training --config "$TMP/tok.yaml" > "$TMP/tok.out" 2>&1 ||
   exit 1
 fi
 
-# capyaml <file> <out dir> [layers] [positions] [extra yaml line]
-capyaml() {
-  {
-    echo "out: \"$2\""
-    echo "layers: \"${3:-all}\""
-    echo "positions: \"${4:-0,3,-1}\""
-    echo "logits_top_k: 1000"
-    [ -n "${5:-}" ] && echo "$5"
-  } > "$1"
-}
-
-# capture <config> <hooks yaml> <log> [extra flags...]: infer_batch + interp
-capture() {
-  local c=$1 y=$2 log=$3
-  shift 3
-  "$BIN" infer_batch --config "$TMP/$c.yaml" --prompts_file "$TMP/prompts.txt" \
-    --out "$log.gen" --max_new 1 --hooks "$INTERP" --hooks_config "$y" "$@" > "$log" 2>&1
-}
-
-for pos in learned rope; do
-  # Weights are trained in FP32; the capture runs in $PRECISION.
-  config "train_$pos" "$pos" fp32
-  config "cap_$pos" "$pos" "$PRECISION"
-  if ! "$BIN" train fresh_new --config "$TMP/train_$pos.yaml" > "$TMP/train_$pos.out" 2>&1; then
-    fail "$pos: training" "$TMP/train_$pos.out"
-    continue
-  fi
-  if ! "$BIN" export --config "$TMP/train_$pos.yaml" --out "$TMP/export_$pos" \
-      > "$TMP/export_$pos.out" 2>&1; then
-    fail "$pos: export" "$TMP/export_$pos.out"
-    continue
-  fi
-  pass "$pos: trained $EPOCHS epochs and exported"
-
-  B=$TMP/base_$pos
-  capyaml "$B.yaml" "$B"
-  if ! capture "cap_$pos" "$B.yaml" "$B.out"; then
-    fail "$pos: capture exits 0" "$B.out"
-    continue
-  fi
-  if $CHECK base "$B" "$TMP/export_$pos" "$PRECISION" > "$B.check" 2>&1; then
-    pass "$pos $PRECISION: $(tr '\n' ' ' < "$B.check")"
-  else
-    fail "$pos: (b)/(e)" "$B.check"
-  fi
-
-  # Every position of ragged prompts (10, 10, 4, 10, 16 tokens = 50 rows of
-  # 3 points x 32 floats): the size is logged before the run; max_bytes at
-  # exactly that size passes.
-  W=$TMP/all_$pos
-  capyaml "$W.yaml" "$W" all all "max_bytes: 19200"
-  if capture "cap_$pos" "$W.yaml" "$W.out" &&
-     $CHECK base "$W" "$TMP/export_$pos" "$PRECISION" > "$W.check" 2>&1 &&
-     grep -qF "expected data 19200 bytes (50 rows x 3 points x d_model 32 x 4)" "$W.out"; then
-    pass "$pos: positions all, ragged prompts, size logged: $(tr '\n' ' ' < "$W.check")"
-  else
-    fail "$pos: positions all" "$W.out" "$W.check"
-  fi
-
-  A=$TMP/again_$pos
-  capyaml "$A.yaml" "$A"
-  if capture "cap_$pos" "$A.yaml" "$A.out" &&
-     $CHECK same "$B" "$A" > "$A.check" 2>&1; then
-    pass "$pos: capture twice: $(cat "$A.check")"
-  else
-    fail "$pos: capture twice differs" "$A.out" "$A.check"
-  fi
-
-  # The plugin changes nothing: same continuations as without hooks.
-  if "$BIN" infer_batch --config "$TMP/cap_$pos.yaml" --prompts_file "$TMP/prompts.txt" \
-       --out "$TMP/plain_$pos.gen" --max_new 1 > "$TMP/plain_$pos.out" 2>&1 &&
-     cmp -s "$TMP/plain_$pos.gen" "$B.out.gen"; then
-    pass "$pos: infer_batch text with the plugin = without hooks"
-  else
-    fail "$pos: infer_batch text differs with the plugin" "$TMP/plain_$pos.out"
-  fi
-done
+config train_learned learned fp32
+config cap_learned learned "$PRECISION"
+if ! "$BIN" train fresh_new --config "$TMP/train_learned.yaml" > "$TMP/train_learned.out" 2>&1; then
+  fail "learned: training" "$TMP/train_learned.out"
+  echo "hooks_e2e: $failures failure(s)"
+  exit 1
+fi
+if ! "$BIN" export --config "$TMP/train_learned.yaml" --out "$TMP/export_learned" \
+    > "$TMP/export_learned.out" 2>&1; then
+  fail "learned: export" "$TMP/export_learned.out"
+  echo "hooks_e2e: $failures failure(s)"
+  exit 1
+fi
+pass "learned: trained $EPOCHS epochs and exported"
 
 # The host's call sequence, with the recording fake plugin (learned model).
 config fake_kv learned "$PRECISION" true
@@ -287,6 +221,31 @@ else
   fail "host: infer_batch prompt index and passes" "$L" "$TMP/fake_batch.out"
 fi
 
+# What the host hands the plugin, against the exported weights: point 0 and
+# point n_layers at the last position of each pass, read through the gateway.
+CHECK="python3 -I $(dirname "$0")/hooks_dump_check.py"
+D=$TMP/dump_batch.jsonl
+rm -f "$D"
+printf 'dump: "%s"\n' "$D" > "$TMP/dump_batch.yaml"
+if "$BIN" infer_batch --config "$TMP/cap_learned.yaml" --prompts_file "$TMP/prompts.txt" \
+     --out "$TMP/dump_batch.gen" --max_new 1 --hooks "$FAKE" \
+     --hooks_config "$TMP/dump_batch.yaml" > "$TMP/dump_batch.out" 2>&1 &&
+   $CHECK "$D" "$TMP/export_learned" "$PRECISION" 5 > "$D.check" 2>&1; then
+  pass "host: point 0 and point n_layers, infer_batch (5 prompts, last position): $(tail -1 "$D.check")"
+else
+  fail "host: point 0 and point n_layers, infer_batch" "$D.check" "$TMP/dump_batch.out"
+fi
+D=$TMP/dump_decode.jsonl
+rm -f "$D"
+printf 'dump: "%s"\n' "$D" > "$TMP/dump_decode.yaml"
+if "$BIN" infer --config "$TMP/fake_kv.yaml" --prompt "quick" --max_new 3 --hooks "$FAKE" \
+     --hooks_config "$TMP/dump_decode.yaml" > "$TMP/dump_decode.out" 2>&1 &&
+   $CHECK "$D" "$TMP/export_learned" "$PRECISION" 3 > "$D.check" 2>&1; then
+  pass "host: point 0 and point n_layers, infer KV-cached decode (3 passes): $(tail -1 "$D.check")"
+else
+  fail "host: point 0 and point n_layers, infer KV-cached decode" "$D.check" "$TMP/dump_decode.out"
+fi
+
 # The core gateway from a real plugin: an unknown op is refused, and so is a
 # COPY into the residual the plugin was handed (read-only, enforced by the core).
 L=$TMP/fake_probe.log
@@ -299,6 +258,19 @@ if "$BIN" infer --config "$TMP/fake_kv.yaml" --prompt "quick" --max_new 1 \
   pass "gateway: unknown op and a write into the residual refused, run unaffected"
 else
   fail "gateway: probe" "$L" "$TMP/fake_probe.out"
+fi
+
+# The plugin changes nothing: infer_batch gives the same continuations.
+echo "log: \"$TMP/fake_ident.log\"" > "$TMP/fake_ident.yaml"
+if "$BIN" infer_batch --config "$TMP/cap_learned.yaml" --prompts_file "$TMP/prompts.txt" \
+     --out "$TMP/plain.gen" --max_new 3 > "$TMP/plain.out" 2>&1 &&
+   "$BIN" infer_batch --config "$TMP/cap_learned.yaml" --prompts_file "$TMP/prompts.txt" \
+     --out "$TMP/hooked.gen" --max_new 3 --hooks "$FAKE" --hooks_config "$TMP/fake_ident.yaml" \
+     > "$TMP/hooked.out" 2>&1 &&
+   cmp -s "$TMP/plain.gen" "$TMP/hooked.gen"; then
+  pass "host: infer_batch text with the fake plugin = without hooks"
+else
+  fail "host: infer_batch text differs with the fake plugin" "$TMP/plain.out" "$TMP/hooked.out"
 fi
 
 # Refusals (learned model). refuse <name> <expected log text> <command...>
@@ -314,65 +286,35 @@ refuse() {
   fi
 }
 IB="$BIN infer_batch --config $TMP/cap_learned.yaml --prompts_file $TMP/prompts.txt --out $TMP/r.gen --max_new 1"
-capyaml "$TMP/r.yaml" "$TMP/r"
+printf 'log: "%s"\n' "$TMP/r.log" > "$TMP/r.yaml"
 refuse "missing plugin" "hooks: plugin not found: $TMP/none.so" \
   $IB --hooks "$TMP/none.so" --hooks_config "$TMP/r.yaml"
 refuse "plugin without litnice_hooks_get_api" "does not export litnice_hooks_get_api" \
   $IB --hooks "$FAKE_NOSYM" --hooks_config "$TMP/r.yaml"
 refuse "plugin ABI mismatch" "ABI mismatch in $FAKE_BAD_ABI (expected 2, got 999)" \
   $IB --hooks "$FAKE_BAD_ABI" --hooks_config "$TMP/r.yaml"
-refuse "--hooks without --hooks_config" "go together" $IB --hooks "$INTERP"
+refuse "--hooks without --hooks_config" "go together" $IB --hooks "$FAKE"
 refuse "--hooks_config without --hooks" "go together" $IB --hooks_config "$TMP/r.yaml"
 refuse "missing --hooks_config file" "--hooks_config not found" \
-  $IB --hooks "$INTERP" --hooks_config "$TMP/none.yaml"
+  $IB --hooks "$FAKE" --hooks_config "$TMP/none.yaml"
 refuse "--hooks on inspect" "Unknown flag: --hooks" \
-  "$BIN" inspect --config "$TMP/cap_learned.yaml" --hooks "$INTERP" --hooks_config "$TMP/r.yaml"
+  "$BIN" inspect --config "$TMP/cap_learned.yaml" --hooks "$FAKE" --hooks_config "$TMP/r.yaml"
 refuse "--hooks on train" "--hooks" \
-  "$BIN" train fresh_new --config "$TMP/train_learned.yaml" --hooks "$INTERP" \
+  "$BIN" train fresh_new --config "$TMP/train_learned.yaml" --hooks "$FAKE" \
   --hooks_config "$TMP/r.yaml"
-printf 'out: "%s"\nlayers: "all"\nlayers: "0"\npositions: "-1"\n' "$TMP/r" > "$TMP/dup.yaml"
-refuse "duplicate option key" "key layers given twice" \
-  $IB --hooks "$INTERP" --hooks_config "$TMP/dup.yaml"
-capyaml "$TMP/unknown.yaml" "$TMP/r" all -1 'positons: "-1"'
-refuse "unknown option key" "hooks plugin interp: unknown option positons" \
-  $IB --hooks "$INTERP" --hooks_config "$TMP/unknown.yaml"
-refuse "max_new other than 1" "needs --max_new 1 (one forward pass per prompt), got 2" \
-  "$BIN" infer_batch --config "$TMP/cap_learned.yaml" --prompts_file "$TMP/prompts.txt" \
-  --out "$TMP/r.gen" --max_new 2 --hooks "$INTERP" --hooks_config "$TMP/r.yaml"
+printf 'log: "%s"\nlog: "%s"\n' "$TMP/r.log" "$TMP/r2.log" > "$TMP/dup.yaml"
+refuse "duplicate option key" "key log given twice" \
+  $IB --hooks "$FAKE" --hooks_config "$TMP/dup.yaml"
+printf 'bogus: 1\n' > "$TMP/bogus.yaml"
+refuse "plugin create() error reported" "hooks plugin fake: unknown option bogus" \
+  $IB --hooks "$FAKE" --hooks_config "$TMP/bogus.yaml"
 refuse "infer_batch prompt over the context" \
   "prompt 0 has 23 tokens, over the trained context of 16 (refused with --hooks)" \
   "$BIN" infer_batch --config "$TMP/cap_learned.yaml" --prompts_file "$TMP/long.txt" \
-  --out "$TMP/r.gen" --max_new 1 --hooks "$INTERP" --hooks_config "$TMP/r.yaml"
+  --out "$TMP/r.gen" --max_new 1 --hooks "$FAKE" --hooks_config "$TMP/r.yaml"
 refuse "infer prompt over the context" "over the trained context of 16 (refused with --hooks)" \
   "$BIN" infer --config "$TMP/cap_learned.yaml" --prompt "a quick brown fox jumps" \
-  --max_new 1 --hooks "$INTERP" --hooks_config "$TMP/r.yaml"
-capyaml "$TMP/nonempty.yaml" "$TMP/base_learned"
-refuse "non-empty out" "is not an empty directory" \
-  $IB --hooks "$INTERP" --hooks_config "$TMP/nonempty.yaml"
-capyaml "$TMP/layer.yaml" "$TMP/r" 0-3 -1
-refuse "layer past n_layers" "outside 0..2" $IB --hooks "$INTERP" --hooks_config "$TMP/layer.yaml"
-# Position 5 fits prompts 0 and 1, not prompt 2 (4 tokens): refused by the
-# size plan, before the first prompt.
-capyaml "$TMP/midrun.yaml" "$TMP/midrun" all 5
-refuse "position outside a prompt" "prompt 2: position 5 outside a prompt of 4 tokens" \
-  $IB --hooks "$INTERP" --hooks_config "$TMP/midrun.yaml"
-if [ -e "$TMP/midrun" ] || [ -e "$TMP/midrun.partial" ]; then
-  fail "position outside a prompt leaves no out directory" "$TMP/midrun"
-else
-  pass "position outside a prompt leaves no out directory"
-fi
-capyaml "$TMP/big.yaml" "$TMP/big" all all "max_bytes: 19199"
-refuse "data over max_bytes" \
-  "expected data 19200 bytes (50 rows x 3 points x d_model 32 x 4) is over max_bytes 19199" \
-  $IB --hooks "$INTERP" --hooks_config "$TMP/big.yaml"
-if [ -e "$TMP/big" ] || [ -e "$TMP/big.partial" ]; then
-  fail "data over max_bytes leaves no out directory" "$TMP/big"
-else
-  pass "data over max_bytes leaves no out directory"
-fi
-capyaml "$TMP/badsize.yaml" "$TMP/r" all -1 'max_bytes: "2GB"'
-refuse "max_bytes not a size" "max_bytes: not an integer" \
-  $IB --hooks "$INTERP" --hooks_config "$TMP/badsize.yaml"
+  --max_new 1 --hooks "$FAKE" --hooks_config "$TMP/r.yaml"
 printf 'log: "%s"\nfail_at_pass: 1\n' "$TMP/fail.log" > "$TMP/fail.yaml"
 refuse "plugin error reported" "hooks plugin fake: fake failure at pass 1" \
   "$BIN" infer --config "$TMP/fake_kv.yaml" --prompt "quick" --max_new 3 \
@@ -391,7 +333,6 @@ unloaded() {
     fail "plugin still loaded after $name" "$TMP/unload.out"
   fi
 }
-printf 'bogus: 1\n' > "$TMP/bogus.yaml"
 unloaded "a failing create()" "$FAKE" "$TMP/bogus.yaml"
 unloaded "an ABI mismatch" "$FAKE_BAD_ABI" "$TMP/bogus.yaml"
 
