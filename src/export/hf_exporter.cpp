@@ -7,6 +7,7 @@
 #include "position_encoding/position_encoding.hpp"
 #include "backend/device_backend.hpp"
 #include "checkpoint.hpp"
+#include "checkpoint_files.hpp"
 #include "export_events.hpp"
 #include "memory/inference_memory_manager.hpp"
 #include "memory/precision_policy.hpp"
@@ -171,7 +172,15 @@ std::string hf_activation_function(const Config &cfg) {
   return cfg.model.activation == "gelu_tanh" ? "gelu_new" : cfg.model.activation;
 }
 
-std::string config_json(const Config &cfg) {
+// The checkpoint the weights came from, recorded in config.json as
+// litnicelm_source (no path: the export may be published).
+struct ExportSource {
+  std::string checkpoint_sha256;
+  uint32_t epoch = 0;
+  uint64_t step = 0;
+};
+
+std::string config_json(const Config &cfg, const ExportSource &source) {
   const std::string &pos = cfg.model_algo.position_encoding;
   std::ostringstream j;
   j << "{\n"
@@ -193,7 +202,9 @@ std::string config_json(const Config &cfg) {
   j << "  \"tie_word_embeddings\": false,\n"
     << "  \"lm_head_bias\": false,\n"
     << "  \"tokenizer_type\": \"" << cfg.tokenizer.type << "\",\n"
-    << "  \"torch_dtype\": \"float32\"\n"
+    << "  \"torch_dtype\": \"float32\",\n"
+    << "  \"litnicelm_source\": {\"checkpoint_sha256\": \"" << source.checkpoint_sha256
+    << "\", \"epoch\": " << source.epoch << ", \"step\": " << source.step << "}\n"
     << "}\n";
   return j.str();
 }
@@ -295,7 +306,8 @@ std::string card_files(const Config &cfg) {
        "Conv1D; `c_attn` columns are Q, K, V, each split into heads of "
        "d_model / heads contiguous columns. `lm_head.weight` is [vocab, d_model].\n"
     << "- `config.json`: hyperparameters (GPT-2 keys plus `activation_function`, "
-       "`position_encoding` and, for RoPE, `rope_theta` and `rope_layout`).\n"
+       "`position_encoding` and, for RoPE, `rope_theta` and `rope_layout`); "
+       "`litnicelm_source` names the source checkpoint by its sha256, epoch and step.\n"
     << "- `tokenizer/`: the LitniceLM tokenizer's own files (" << cfg.tokenizer.type
     << ").\n\n"
     << "Unlike GPT-2: ReLU instead of GELU, untied LM head without bias";
@@ -329,7 +341,8 @@ int HfExporter::run(const Config &cfg, const HfExportOptions &options) {
   const fs::path out = options.out_dir;
   fs::create_directories(out);
   write_weights(model, out / "model.safetensors");
-  text_io::write_text_file(out / "config.json", config_json(model.cfg()));
+  const ExportSource source{checkpoint_files::sha256(checkpoint), model.epoch, model.step};
+  text_io::write_text_file(out / "config.json", config_json(model.cfg(), source));
   copy_tokenizer_files(model.cfg(), out / "tokenizer");
   const std::string name = fs::absolute(out).lexically_normal().filename().string();
   text_io::write_text_file(out / "README.md", model_card(cfg, model, name));

@@ -31,6 +31,8 @@ file(GLOB MODEL_SOURCES CONFIGURE_DEPENDS
     src/observers/*.cpp
     src/training_session_controller_components/*.cpp
     src/tracking/*.cpp
+    src/hooks/*.cpp
+    src/plugin_support/*.cpp
     src/profiling/*.cpp
     src/config/*.cpp
     src/utils/*.cpp
@@ -74,6 +76,8 @@ target_include_directories(litnice_core PRIVATE
     src/observers
     src/training_session_controller_components
     src/tracking
+    src/hooks
+    src/plugin_support
     src/profiling
     src/config
     src/utils
@@ -123,6 +127,7 @@ add_subdirectory(src/backend_libs/cuda_cublas_plugin)
 add_subdirectory(src/tracking_libs/journal)
 add_subdirectory(src/tracking_libs/runs)
 add_subdirectory(src/tracking_libs/tensorboard)
+add_subdirectory(src/hook_libs/interp)
 
 # Build main executable using the path-referenced main.cpp
 add_executable(litnicelm ${MAIN_SOURCE})
@@ -518,6 +523,106 @@ add_test(NAME infer_batch_e2e
                  ${CMAKE_CURRENT_BINARY_DIR}/infer_batch_e2e_tmp)
 set_tests_properties(infer_batch_e2e PROPERTIES LABELS e2e TIMEOUT 120)
 
+# Forward-hook plugins (docs/HOOKS.md): the interp plugin through infer_batch,
+# checked against the exported weights, the host's call sequence with a fake
+# plugin, and the refusals; CPU fp32, CUDA fp32 and bf16_mixed (about 25 s each).
+foreach(variant fake fake_bad_abi fake_nosym)
+  add_library(litnice_hooks_${variant} SHARED tests/fake_hooks_plugin.cpp)
+  target_include_directories(litnice_hooks_${variant} PRIVATE
+      include src/litnicelm_utils/include)
+endforeach()
+target_compile_definitions(litnice_hooks_fake_bad_abi PRIVATE FAKE_ABI=999u)
+target_compile_definitions(litnice_hooks_fake_nosym PRIVATE FAKE_NO_SYMBOL)
+set(HOOKS_E2E_PLUGINS
+    $<TARGET_FILE:litnice_hooks_interp>
+    $<TARGET_FILE:litnice_hooks_fake>
+    $<TARGET_FILE:litnice_hooks_fake_bad_abi>
+    $<TARGET_FILE:litnice_hooks_fake_nosym>)
+add_test(NAME hooks_e2e_cpu
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/hooks_e2e.sh
+                 $<TARGET_FILE:litnicelm>
+                 $<TARGET_FILE:litnice_backend_cpu>
+                 ${CMAKE_CURRENT_BINARY_DIR}/hooks_e2e_cpu_tmp fp32
+                 ${HOOKS_E2E_PLUGINS})
+set_tests_properties(hooks_e2e_cpu PROPERTIES LABELS e2e TIMEOUT 240)
+if(TARGET litnice_backend_cublas_plugin)
+  foreach(precision fp32 bf16_mixed)
+    add_test(NAME hooks_e2e_cuda_${precision}
+             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/hooks_e2e.sh
+                     $<TARGET_FILE:litnicelm>
+                     $<TARGET_FILE:litnice_backend_cublas_plugin>
+                     ${CMAKE_CURRENT_BINARY_DIR}/hooks_e2e_cuda_${precision}_tmp
+                     ${precision}
+                     ${HOOKS_E2E_PLUGINS})
+    set_tests_properties(hooks_e2e_cuda_${precision} PROPERTIES LABELS e2e
+                                                              TIMEOUT 240)
+  endforeach()
+endif()
+
+# The offline logit lens (tools/interp, docs/LOGIT_LENS.md): Python unit
+# tests and an end-to-end run (capture, export, lens) on CPU and CUDA fp32.
+# Registered only when the repository's .venv imports numpy and safetensors;
+# otherwise one test reports SKIPPED.
+set(LOGIT_LENS_PYTHON ${CMAKE_CURRENT_SOURCE_DIR}/.venv/bin/python3)
+set(LOGIT_LENS_PY_OK FALSE)
+if(EXISTS ${LOGIT_LENS_PYTHON})
+  execute_process(COMMAND ${LOGIT_LENS_PYTHON} -c "import numpy, safetensors.numpy"
+                  RESULT_VARIABLE LOGIT_LENS_PY_RC OUTPUT_QUIET ERROR_QUIET)
+  if(LOGIT_LENS_PY_RC EQUAL 0)
+    set(LOGIT_LENS_PY_OK TRUE)
+  endif()
+endif()
+if(LOGIT_LENS_PY_OK)
+  add_test(NAME logit_lens_py_unit
+           COMMAND ${LOGIT_LENS_PYTHON} -I -m unittest discover -s interp/tests -t .
+           WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tools)
+  set(LOGIT_LENS_BACKENDS cpu)
+  if(TARGET litnice_backend_cublas_plugin)
+    list(APPEND LOGIT_LENS_BACKENDS cublas_plugin)
+  endif()
+  foreach(backend ${LOGIT_LENS_BACKENDS})
+    add_test(NAME logit_lens_e2e_${backend}
+             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/logit_lens_e2e.sh
+                     $<TARGET_FILE:litnicelm>
+                     $<TARGET_FILE:litnice_backend_${backend}>
+                     $<TARGET_FILE:litnice_hooks_interp>
+                     ${LOGIT_LENS_PYTHON}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tools
+                     ${CMAKE_CURRENT_BINARY_DIR}/logit_lens_e2e_${backend}_tmp)
+    set_tests_properties(logit_lens_e2e_${backend} PROPERTIES LABELS e2e TIMEOUT 240
+                                                              SKIP_RETURN_CODE 77)
+  endforeach()
+else()
+  add_test(NAME logit_lens
+           COMMAND sh -c "echo 'SKIPPED: .venv lacks numpy and safetensors (tools/interp)'; exit 77")
+  set_tests_properties(logit_lens PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+# The interp plugin's capture specs: layers, positions.
+add_executable(litnice_hook_spec_test tests/hook_spec_test.cpp
+                                      src/hook_libs/interp/hook_spec.cpp)
+target_include_directories(litnice_hook_spec_test PRIVATE src/hook_libs/interp)
+add_test(NAME hook_spec COMMAND litnice_hook_spec_test)
+
+# The core gateway for plugins (docs/PLUGINS.md): each op and each refusal,
+# on the CPU backend and, when built, the cuBLAS plugin.
+add_executable(litnice_core_gateway_test tests/core_gateway_test.cpp)
+target_include_directories(litnice_core_gateway_test PRIVATE
+    include
+    src/config
+    src/utils
+    src/model
+    src/model/memory
+    src/plugin_support
+)
+target_link_libraries(litnice_core_gateway_test PRIVATE litnice_core)
+foreach(plugin litnice_backend_cpu litnice_backend_cublas_plugin)
+  if(TARGET ${plugin})
+    add_test(NAME core_gateway_${plugin}
+             COMMAND litnice_core_gateway_test $<TARGET_FILE:${plugin}>)
+  endif()
+endforeach()
+
 # checkpoint.source: weights from another checkpoint, refusals, and resume
 # after init_from (about 20 s).
 add_test(NAME init_from_e2e
@@ -563,6 +668,7 @@ set_tests_properties(relu_regression PROPERTIES LABELS e2e SKIP_RETURN_CODE 77
 add_executable(litnice_hf_export_test tests/hf_export_test.cpp)
 target_include_directories(litnice_hf_export_test PRIVATE
     include
+    src/training_session_controller_components
     src/config
     src/utils
     src/model

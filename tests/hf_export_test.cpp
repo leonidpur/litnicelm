@@ -7,12 +7,14 @@
 // holds exactly the expected GPT-2-style tensor names and shapes, and every
 // tensor is bit-identical to its checkpoint parameter (lm_head.weight
 // against the transposed parameter); __metadata__ has format "pt";
-// config.json, README.md and the tokenizer files are present.
+// config.json, README.md and the tokenizer files are present; config.json's
+// litnicelm_source names the checkpoint file by its sha256.
 //
 // Usage: litnice_hf_export_test <config.yaml> <export dir>
 
 #include "backend/device_backend.hpp"
 #include "checkpoint.hpp"
+#include "checkpoint_files.hpp"
 #include "memory/inference_memory_manager.hpp"
 #include "memory/precision_policy.hpp"
 #include "composition/model_algo_config.hpp"
@@ -294,6 +296,9 @@ int main(int argc, char **argv) {
              cj.find("\"position_encoding\": \"" + cfg.model_algo.position_encoding + "\"") !=
                  std::string::npos,
          "config.json has n_layer and position_encoding");
+  expect(cj.find("\"litnicelm_source\": {\"checkpoint_sha256\": \"" +
+                 checkpoint_files::sha256(cfg.checkpoint.best) + "\"") != std::string::npos,
+         "config.json litnicelm_source.checkpoint_sha256 is the checkpoint file's sha256");
   std::ifstream card(dir / "README.md");
   std::stringstream card_text;
   card_text << card.rdbuf();

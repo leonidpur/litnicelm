@@ -340,4 +340,9 @@ struct Command {
   std::string batch_prompts_file;
   std::string batch_out_file;
   std::string batch_stop;
+
+  // infer / infer_batch --hooks <plugin.so> --hooks_config <file.yaml>: a
+  // forward-hook plugin and its options (docs/HOOKS.md); empty: none.
+  std::string hooks_library;
+  std::string hooks_config;
 };

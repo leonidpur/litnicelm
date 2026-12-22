@@ -5,6 +5,7 @@
 #include <inference.hpp>
 
 #include "backend/device_backend.hpp"
+#include "infer_runtime.hpp"
 #include "checkpoint.hpp"
 #include <config.hpp>
 #include "dataset.hpp"
@@ -35,76 +36,6 @@
 #include <vector>
 
 namespace {
-void validate_vocab_contract_or_throw(const Config &cfg,
-                                      const Tokenizer &tokenizer) {
-  const uint32_t tok_vocab = static_cast<uint32_t>(tokenizer.vocab_size());
-  const DatasetHeader header =
-      TextDataset::read_header_or_throw(cfg.tokenization.output_binary);
-  const uint32_t ds_vocab = header.vocab_size;
-  if (tok_vocab != ds_vocab) {
-    throw std::runtime_error("Mismatched Vocab: tokenizer(" +
-                             std::to_string(tok_vocab) + ") != dataset header(" +
-                             std::to_string(ds_vocab) + ")");
-  }
-}
-
-struct InferRuntime {
-  Config cfg;
-  std::unique_ptr<DeviceBackend> backend;
-  // Dtypes of every tensor the memory manager lays out.
-  const PrecisionPolicy precision;
-  std::unique_ptr<Tokenizer> tokenizer;
-  // Model algorithm choices; memory and model are built with it.
-  ModelAlgoFactory algo;
-  std::unique_ptr<InferenceMemoryManager> memory_manager;
-  const Ops ops;
-  std::unique_ptr<Transformer> model;
-
-  explicit InferRuntime(const Config &base_cfg)
-      : cfg(base_cfg),
-        backend(DeviceBackend::create_instance(cfg)),
-        precision(PrecisionPolicy::create(cfg, backend->precision_variants())),
-        tokenizer(TokenizerFactory::create(cfg)),
-        algo(ModelAlgoConfig::from_config(cfg), ModelRole::Inference),
-        ops(*backend) {
-    cfg = with_tokenizer_vocab_size(cfg, *tokenizer);
-    validate_vocab_contract_or_throw(cfg, *tokenizer);
-    memory_manager = std::make_unique<InferenceMemoryManager>(cfg, algo,
-                                                              *backend, precision);
-    model = std::make_unique<Transformer>(cfg, algo,
-                                          memory_manager->tensor_store(),
-                                          nullptr, ops);
-  }
-};
-
-void load_weights_or_throw(InferRuntime &rt) {
-  CheckpointIO(rt.cfg, rt.algo, *rt.backend, rt.memory_manager->data_arena(),
-               rt.memory_manager->adam_state())
-      .load(rt.cfg.checkpoint.best);
-  rt.memory_manager->sync_compute_weights();
-}
-
-std::vector<int32_t> prompt_ids(const Tokenizer &tokenizer,
-                                const std::string &prompt) {
-  std::vector<int32_t> ids = tokenizer.encode(prompt);
-  if (ids.empty()) {
-    ids.push_back(0);
-  }
-  return ids;
-}
-
-uint32_t trained_context(const InferRuntime &rt) {
-  return std::min(rt.cfg.model.max_seq_len, rt.cfg.training.train_seq_len);
-}
-
-std::string decode_token_safe(const Tokenizer &tokenizer, int32_t id) {
-  try {
-    return tokenizer.decode({id});
-  } catch (...) {
-    return "<invalid>";
-  }
-}
-
 std::string escape_token_for_log(const std::string &token) {
   std::string out;
   out.reserve(token.size());
@@ -297,8 +228,7 @@ std::string generate_text(InferRuntime &rt, const std::string &prompt) {
   TopTwo least_margin{1.0, 0.0};
   uint32_t least_margin_step = 0;
   GenerationTimer timer;
-  const std::unique_ptr<INextTokenLogits> next = make_next_token_logits(
-      rt.cfg, *rt.model, rt.memory_manager->tensor_store(), *rt.backend, max_seq);
+  const std::unique_ptr<INextTokenLogits> next = rt.next_token_logits();
   const size_t prompt_tokens = std::min(ids.size(), static_cast<size_t>(max_seq));
   for (uint32_t step = 0; step < max_new; ++step) {
     timer.start_step();
@@ -394,62 +324,6 @@ std::string inspect_distribution(InferRuntime &rt, const std::string &prompt) {
   }
   return oss.str();
 }
-// infer_batch line format: \n \r \t and \\ escaped, so one prompt or one
-// continuation is one line.
-std::string unescape_line(const std::string &v) {
-  std::string out;
-  out.reserve(v.size());
-  for (size_t i = 0; i < v.size(); ++i) {
-    if (v[i] != '\\' || i + 1 >= v.size()) {
-      out.push_back(v[i]);
-      continue;
-    }
-    const char next = v[++i];
-    switch (next) {
-    case 'n':
-      out.push_back('\n');
-      break;
-    case 'r':
-      out.push_back('\r');
-      break;
-    case 't':
-      out.push_back('\t');
-      break;
-    case '\\':
-      out.push_back('\\');
-      break;
-    default:
-      out.push_back('\\');
-      out.push_back(next);
-      break;
-    }
-  }
-  return out;
-}
-
-std::string escape_line(const std::string &v) {
-  std::string out;
-  out.reserve(v.size());
-  for (char ch : v) {
-    switch (ch) {
-    case '\n':
-      out += "\\n";
-      break;
-    case '\r':
-      out += "\\r";
-      break;
-    case '\t':
-      out += "\\t";
-      break;
-    case '\\':
-      out += "\\\\";
-      break;
-    default:
-      out.push_back(ch);
-    }
-  }
-  return out;
-}
 
 struct Continuation {
   std::string text;
@@ -466,9 +340,7 @@ Continuation continue_prompt(InferRuntime &rt, const std::string &prompt,
   const size_t prompt_tokens = ids.size();
   const std::string decoded_prompt = rt.tokenizer->decode(ids);
   std::mt19937 rng(rt.cfg.inference.seed);
-  const std::unique_ptr<INextTokenLogits> next = make_next_token_logits(
-      rt.cfg, *rt.model, rt.memory_manager->tensor_store(), *rt.backend,
-      trained_context(rt));
+  const std::unique_ptr<INextTokenLogits> next = rt.next_token_logits();
   Continuation out;
   for (uint32_t step = 0; step < rt.cfg.inference.max_new; ++step) {
     ids.push_back(
@@ -494,10 +366,12 @@ Continuation continue_prompt(InferRuntime &rt, const std::string &prompt,
 }
 } // namespace
 
-int run_infer_mode(const Config &cfg, ProgramTerminal &terminal) {
-  InferRuntime rt(cfg);
+int run_infer_mode(const Config &cfg, ProgramTerminal &terminal,
+                   const HookPluginOptions *hooks) {
+  InferRuntime rt(cfg, hooks);
   load_weights_or_throw(rt);
   terminal.generated_text(generate_text(rt, rt.cfg.inference.prompt));
+  rt.finish_hooks();
   return 0;
 }
 
@@ -529,7 +403,8 @@ int run_inferloop_mode(const Config &cfg, ProgramTerminal &terminal) {
 }
 
 int run_infer_batch_mode(const Config &cfg, const std::string &prompts_file,
-                         const std::string &out_file, const std::string &stop) {
+                         const std::string &out_file, const std::string &stop,
+                         const HookPluginOptions *hooks) {
   std::ifstream in(prompts_file, std::ios::binary);
   if (!in) {
     throw std::runtime_error("infer_batch: cannot read " + prompts_file);
@@ -543,7 +418,7 @@ int run_infer_batch_mode(const Config &cfg, const std::string &prompts_file,
     throw std::runtime_error("infer_batch: cannot write " + out_file);
   }
 
-  InferRuntime rt(cfg);
+  InferRuntime rt(cfg, hooks);
   load_weights_or_throw(rt);
   const std::string stop_text = unescape_line(stop);
   std::ostringstream start;
@@ -568,6 +443,7 @@ int run_infer_batch_mode(const Config &cfg, const std::string &prompts_file,
   if (!out) {
     throw std::runtime_error("infer_batch: write failed: " + out_file);
   }
+  rt.finish_hooks();
   const double secs =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   std::ostringstream end;

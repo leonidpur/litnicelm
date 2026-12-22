@@ -341,6 +341,42 @@ void parse_infer_args(const std::vector<std::string> &args, Command &cmd,
     cmd.prompt = positional[0];
   }
 }
+// --hooks <plugin.so> --hooks_config <file.yaml> (infer and infer_batch):
+// takes both out of args; each needs the other.
+std::vector<std::string> take_hooks_args(const std::vector<std::string> &args,
+                                         Command &cmd) {
+  std::vector<std::string> rest;
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string &arg = args[i];
+    std::string *field = nullptr;
+    std::string flag;
+    for (const char *f : {"--hooks", "--hooks_config"}) {
+      if (arg == f || arg.rfind(std::string(f) + "=", 0) == 0) {
+        flag = f;
+        field = flag == "--hooks" ? &cmd.hooks_library : &cmd.hooks_config;
+        break;
+      }
+    }
+    if (field == nullptr) {
+      rest.push_back(arg);
+      continue;
+    }
+    if (arg == flag) {
+      if (i + 1 >= args.size()) {
+        throw std::runtime_error(flag + " requires a value");
+      }
+      *field = args[++i];
+    } else {
+      *field = arg.substr(flag.size() + 1);
+    }
+  }
+  if (cmd.hooks_library.empty() != cmd.hooks_config.empty()) {
+    throw std::runtime_error("--hooks <plugin.so> and --hooks_config <file.yaml> "
+                             "go together");
+  }
+  return rest;
+}
+
 // infer_batch --prompts_file <path> --out <path> [--stop TEXT] plus the
 // sampling flags of infer (no prompt).
 void parse_infer_batch_args(const std::vector<std::string> &args, Command &cmd) {
@@ -445,7 +481,8 @@ std::string CliParser::usage_text() {
          "--resave <path>\n"
       << "  Inference:\n"
       << "    ./build/litnicelm infer --config <config.yaml> "
-         "[--prompt TEXT] [--max_new N] [--temp X] [--top_k K] [--top_p P] [--seed N]\n"
+         "[--prompt TEXT] [--max_new N] [--temp X] [--top_k K] [--top_p P] [--seed N] "
+         "[--hooks <plugin.so> --hooks_config <file.yaml>]\n"
       << "  Inspect next-token distribution:\n"
       << "    ./build/litnicelm inspect --config <config.yaml> "
          "[--prompt TEXT] [--max_new N] [--temp X] [--top_k K] [--top_p P] [--seed N]\n"
@@ -456,7 +493,11 @@ std::string CliParser::usage_text() {
          "  continuation where it first contains TEXT, written escaped):\n"
       << "    ./build/litnicelm infer_batch --config <config.yaml> --prompts_file <path> "
          "--out <path> [--stop TEXT] [--max_new N] [--temp X] [--top_k K] [--top_p P] "
-         "[--seed N]\n"
+         "[--seed N] [--hooks <plugin.so> --hooks_config <file.yaml>]\n"
+      << "  Forward-hook plugins (infer, infer_batch; docs/HOOKS.md), e.g. a residual "
+         "capture:\n"
+      << "    ./build/litnicelm infer_batch ... --max_new 1 --hooks "
+         "build/liblitnice_hooks_interp.so --hooks_config capture.yaml\n"
       << "  Export to a Hugging Face model directory:\n"
       << "    ./build/litnicelm export --config <config.yaml> --out <dir> "
          "[--checkpoint <path>]\n"
@@ -542,6 +583,8 @@ Command CliParser::parse(int argc, char **argv) {
   cmd.batch_prompts_file.clear();
   cmd.batch_out_file.clear();
   cmd.batch_stop.clear();
+  cmd.hooks_library.clear();
+  cmd.hooks_config.clear();
 
   size_t arg_start = 1;
   bool has_target = false;
@@ -651,6 +694,9 @@ Command CliParser::parse(int argc, char **argv) {
     }
     break;
   case Command::Target::INFER:
+    parse_infer_args(take_hooks_args(args, cmd), cmd,
+                     /*allow_prompt_positional=*/true);
+    break;
   case Command::Target::INSPECT:
     parse_infer_args(args, cmd, /*allow_prompt_positional=*/true);
     break;
@@ -658,7 +704,7 @@ Command CliParser::parse(int argc, char **argv) {
     parse_infer_args(args, cmd, /*allow_prompt_positional=*/false);
     break;
   case Command::Target::INFER_BATCH:
-    parse_infer_batch_args(args, cmd);
+    parse_infer_batch_args(take_hooks_args(args, cmd), cmd);
     break;
   case Command::Target::EXPORT:
     parse_export_args(args, cmd);
