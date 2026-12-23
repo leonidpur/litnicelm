@@ -225,6 +225,10 @@ bool map_backend_fields(const std::string &key, const std::string &value,
     cfg.backend.library = value;
     return true;
   }
+  if (key == "backend.overlays") {
+    cfg.backend.overlays = parse_string_list_or_throw(value, key);
+    return true;
+  }
   return false;
 }
 
@@ -275,6 +279,10 @@ bool map_model_algo_fields(const std::string &key, const std::string &value,
     cfg.model_algo.position_encoding = value;
     return true;
   }
+  if (key == "model_algo.ffn_linear") {
+    cfg.model_algo.ffn_linear = value;
+    return true;
+  }
   if (key == "model_algo.projections") {
     cfg.model_algo.projections = value;
     return true;
@@ -283,6 +291,12 @@ bool map_model_algo_fields(const std::string &key, const std::string &value,
     cfg.model_algo.output_head = value;
     return true;
   }
+#ifdef LITNICELM_TEST_ALGOS
+  if (key == "model_algo.residual") {
+    cfg.model_algo.residual = value;
+    return true;
+  }
+#endif
   if (key == "model_algo.debug_guards") {
     cfg.model_algo.debug_guards = parse_bool_or_throw(value, key);
     return true;

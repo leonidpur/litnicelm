@@ -21,17 +21,16 @@
 #      embedding-gradient and norm kernels), even at the baseline, so on
 #      CUDA the check is the forward pass: that checkpoint loaded under
 #      conf/char_book_abcdef_cuda.yaml (fused_inplace attention) in fp32 and
-#      bf16_mixed, and under the portable_fused and max_fused presets: top-5
-#      logits (6 decimals) for three prompts and 40 greedy characters,
-#      identical to the baseline. (The baseline's CUDA config used the
-#      inplace_fused_bias_relu FFN; FeedForward gives the same values here:
-#      prompts shorter than max_seq_len and decode steps are strided views of
-#      the FFN buffers, which take Ops' GEMM + kernel path, not cuBLASLt.)
+#      bf16_mixed: top-5 logits (6 decimals) for three prompts and 40 greedy
+#      characters, identical to the baseline. (The baseline's CUDA config
+#      used the inplace_fused_bias_relu FFN; FeedForward gives the same
+#      values here: prompts shorter than max_seq_len and decode steps are
+#      strided views of the FFN buffers, which take Ops' GEMM + kernel path.)
 #    The public configs read ${LITNICELM_WORK_ROOT}/synthetic/syntetic1.txt:
 #    it is copied from <corpus root> into a work root under <tmp dir>, which
 #    part B runs in (nothing is written to <corpus root>). The golden values
 #    hold only for the platform they were recorded on (CPU, compiler, build
-#    type and flags, GPU, cuBLASLt); elsewhere, or without the corpus, part
+#    type and flags, GPU, cuBLAS); elsewhere, or without the corpus, part
 #    B is skipped.
 #
 # Exit 0 when every part that ran passed, 77 (ctest: skipped) when none
@@ -111,7 +110,7 @@ model:
   max_seq_len: 16
   activation: "$2"
 model_algo:
-  preset: "portable_fused"
+  attention: "fused_inplace"
 training:
   learning_rate: 0.003
   beta1: 0.9
@@ -197,7 +196,7 @@ platform() {
   local gpu="none" lt="none"
   if [ -n "$CUDA" ] && command -v nvidia-smi > /dev/null; then
     gpu=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)
-    lt=$(basename "$(readlink -f "$(ldd "$CUDA" | awk '/libcublasLt/ {print $3}')")")
+    lt=$(basename "$(readlink -f "$(ldd "$CUDA" | awk '/libcublas\.so/ {print $3}')")")
   fi
   echo "$BUILD_FINGERPRINT | $(uname -m) | gpu $gpu | $lt"
 }
@@ -257,11 +256,7 @@ part_b() {
     public_config "$REPO/conf/char_book_abcdef_cuda.yaml" "$CUDA" "$dir" > "$dir/cuda_fp32.yaml"
     sed 's/^precision: .*//; s/^conf:/precision: bf16_mixed\nconf:/' "$dir/cuda_fp32.yaml" \
       > "$dir/cuda_bf16_mixed.yaml"
-    for preset in portable_fused max_fused; do
-      sed -e "s/^  attention: .*/  preset: \"$preset\"/" \
-        "$dir/cuda_bf16_mixed.yaml" > "$dir/cuda_$preset.yaml"
-    done
-    for c in cuda_fp32 cuda_bf16_mixed cuda_portable_fused cuda_max_fused; do
+    for c in cuda_fp32 cuda_bf16_mixed; do
       forward_record "$dir/$c.yaml" | sed "s/^/$c /" >> "$out"
     done
   fi
@@ -272,7 +267,7 @@ part_b() {
   fi
   if diff "$GOLDEN" "$out" > "$dir/diff.txt"; then
     pass "B: public CPU config: epoch losses and checkpoint byte-identical to the baseline"
-    [ -n "$CUDA" ] && pass "B: CUDA forward (fp32, bf16_mixed, portable_fused, max_fused) identical to the baseline"
+    [ -n "$CUDA" ] && pass "B: CUDA forward (fp32, bf16_mixed) identical to the baseline"
   else
     fail "B: differs from the baseline (see $dir/diff.txt)" "$dir/diff.txt"
   fi

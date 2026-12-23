@@ -307,7 +307,7 @@ int main(int argc, char **argv) {
        }) {
     bench(*backend, c);
   }
-  std::cout << "-- attention core (shapes of the cuDNN SDPA comparison)\n";
+  std::cout << "-- attention core (shapes of the SDPA comparison)\n";
   for (const auto &[batch, heads, seq, dh] :
        std::vector<std::array<int64_t, 4>>{{16, 8, 128, 64}, {1, 8, 1024, 48}, {4, 8, 1024, 48}}) {
     for (const BenchCase &c : attention_cases(batch, heads, seq, dh)) {

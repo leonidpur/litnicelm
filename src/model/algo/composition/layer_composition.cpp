@@ -8,17 +8,17 @@
 
 LayerComposition LayerComposition::preset(const std::string &name) {
   if (name == "unfused") {
-    return LayerComposition{ProjectionKind::Gemm,
+    return LayerComposition{ProjectionKind::Gemm, ProjectionKind::Gemm,
                             AttentionCoreKind::Unfused,
                             OutputHeadKind::Unfused};
   }
   if (name == "portable_fused") {
-    return LayerComposition{ProjectionKind::FusedLinear,
+    return LayerComposition{ProjectionKind::FusedLinear, ProjectionKind::FusedLinear,
                             AttentionCoreKind::FusedInplace,
                             OutputHeadKind::Unfused};
   }
   if (name == "max_fused") {
-    return LayerComposition{ProjectionKind::FusedLinear,
+    return LayerComposition{ProjectionKind::FusedLinear, ProjectionKind::FusedLinear,
                             AttentionCoreKind::CudnnFlash,
                             OutputHeadKind::Unfused};
   }

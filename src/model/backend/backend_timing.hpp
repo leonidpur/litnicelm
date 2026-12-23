@@ -8,22 +8,7 @@
 #include <chrono>
 #include <cstdint>
 
-inline constexpr uint32_t kBackendTimingMaxOps = 64;
-
-struct BackendTimingTotal {
-  uint32_t op_id = 0;
-  uint32_t reserved = 0;
-  uint64_t count = 0;
-  uint64_t total_nanoseconds = 0;
-};
-
-struct BackendTimingReport {
-  BackendTimingTotal totals[kBackendTimingMaxOps]{};
-  uint32_t total_count = 0;
-  uint32_t reserved = 0;
-  uint64_t marked_span_nanoseconds = 0;
-  uint64_t dropped_marks = 0;
-};
+#include <backend_plugin_api.h>
 
 // Allocation-free wall-clock implementation used by host backends. CUDA
 // overrides the DeviceBackend timing methods with stream event markers.
@@ -64,14 +49,14 @@ public:
     active_ = false;
   }
 
-  BackendTimingReport report() const {
-    BackendTimingReport result{};
+  LitniceBackendTimingReport report() const {
+    LitniceBackendTimingReport result{};
     for (uint32_t op_id = 0; op_id < totals_.size(); ++op_id) {
       const Total &source = totals_[op_id];
-      if (source.count == 0 || result.total_count == kBackendTimingMaxOps) {
+      if (source.count == 0 || result.total_count == LITNICE_BACKEND_TIMING_MAX_OPS) {
         continue;
       }
-      BackendTimingTotal &target = result.totals[result.total_count++];
+      LitniceBackendTimingTotal &target = result.totals[result.total_count++];
       target.op_id = op_id;
       target.count = source.count;
       target.total_nanoseconds = source.nanoseconds;
@@ -93,7 +78,7 @@ private:
     uint64_t nanoseconds = 0;
   };
 
-  std::array<Total, kBackendTimingMaxOps> totals_{};
+  std::array<Total, LITNICE_BACKEND_TIMING_MAX_OPS> totals_{};
   TimePoint active_start_{};
   TimePoint span_start_{};
   TimePoint span_end_{};

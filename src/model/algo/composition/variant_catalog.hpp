@@ -10,6 +10,6 @@
 // (vs_bench reads the "attention" lines):
 //   <config key> <name> [experimental]
 //   slot <slot> <variant>
-//   preset <name> attention=<name> projections=<name> ffn=<name>
+//   preset <name> attention=<name> projections=<name> ffn_linear=<name>
 //          output_head=<name> [precision=<native precision>]
 std::string render_variant_catalog();

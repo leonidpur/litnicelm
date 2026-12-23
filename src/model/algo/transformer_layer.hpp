@@ -68,6 +68,7 @@ private:
 
   std::unique_ptr<ISelfAttention> attn_;
   std::unique_ptr<IFFN> ffn_;
+  std::unique_ptr<IResidual> residual_;
   TensorView cache_x_;
   TensorView cache_y_;
   TensorView cache_ln1_;

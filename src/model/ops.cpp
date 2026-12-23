@@ -3,7 +3,7 @@
 // https://github.com/leonidpur/litnicelm
 
 #include "ops.hpp"
-#include "backend/backend_plugin_api.hpp"
+#include <backend_plugin_api.h>
 
 #include <litnicelm_utils/checks.hpp>
 
@@ -408,21 +408,26 @@ void Ops::rotary_embedding_inplace(TensorView &x, int64_t n_heads, float base,
 
 uint32_t Ops::fused_ops() const { return device_backend_.fused_ops(); }
 
+void Ops::test_entry(uint32_t op, const std::vector<const TensorView *> &tensors,
+                     const std::vector<float> &scalars) const {
+  device_backend_.test_entry(op, tensors, scalars);
+}
+
 namespace {
 
 // Checks the shared shapes of the causal attention ops; returns D.
 int64_t check_causal_attention(const TensorView &qkv, const TensorView &out,
                                const TensorView &stats, int64_t n_heads,
-                               bool stats_required, const char *who) {
+                               bool stats_required, const char *who,
+                               DType dtype = DType::BF16) {
   const Checker &v = checker();
   v.check_rank(qkv, 3, who);
   const int64_t D = qkv.dim(2) / 3;
   v.check(CheckKind::Contract, qkv.dim(2) == 3 * D && n_heads > 0 && D % n_heads == 0,
           who, "qkv must be [B, S, 3D] with D divisible by n_heads");
   v.check_dims(out, {qkv.dim(0), qkv.dim(1), D}, who);
-  v.check(CheckKind::Contract,
-          qkv.dtype() == DType::BF16 && out.dtype() == DType::BF16, who,
-          "qkv and out must be BF16");
+  v.check(CheckKind::Contract, qkv.dtype() == dtype && out.dtype() == dtype, who,
+          dtype == DType::BF16 ? "qkv and out must be BF16" : "qkv and out must be F32");
   if (stats_required || stats.data() != nullptr) {
     v.check_dims(stats, {qkv.dim(0), n_heads, qkv.dim(1)}, who);
     v.check(CheckKind::Contract, stats.dtype() == DType::F32, who,
@@ -453,6 +458,26 @@ void Ops::causal_attention_backward(const TensorView &qkv, const TensorView &out
                                             scale, dqkv);
 }
 
+void Ops::causal_attention_f32_forward(const TensorView &qkv, int64_t n_heads,
+                                       float scale, TensorView &out,
+                                       TensorView &stats) const {
+  check_causal_attention(qkv, out, stats, n_heads, false,
+                         "Ops causal_attention_f32_forward", DType::F32);
+  device_backend_.causal_attention_f32_forward(qkv, n_heads, scale, out, stats);
+}
+
+void Ops::causal_attention_f32_backward(const TensorView &qkv, const TensorView &out,
+                                        const TensorView &dout,
+                                        const TensorView &stats, int64_t n_heads,
+                                        float scale, TensorView &dqkv) const {
+  const char *who = "Ops causal_attention_f32_backward";
+  check_causal_attention(qkv, out, stats, n_heads, true, who, DType::F32);
+  checker().check_same_shape(dout, out, who);
+  checker().check_same_shape(dqkv, qkv, who);
+  device_backend_.causal_attention_f32_backward(qkv, out, dout, stats, n_heads,
+                                                scale, dqkv);
+}
+
 namespace {
 
 // x [..., in], w [in, out], out [..., out], bias [1, out].
@@ -467,24 +492,47 @@ void check_linear(const TensorView &x, const TensorView &w,
   checker().check_dims(bias, {1, w.dim(1)}, who);
 }
 
+// x [..., in], dy [..., out], dw [in, out], dbias [1, out].
+void check_linear_params(const TensorView &x, const TensorView &dy,
+                         const TensorView &dw, const TensorView &dbias,
+                         const char *who) {
+  checker().check_rank(dw, 2, who);
+  checker().check(CheckKind::Contract,
+                  x.dim(x.rank() - 1) == dw.dim(0) &&
+                      dy.dim(dy.rank() - 1) == dw.dim(1),
+                  who, "x [..., in], dy [..., out], dw [in, out]");
+  checker().check_dims(dbias, {1, dw.dim(1)}, who);
+}
+
 } // namespace
+
+// Fused needs the bit; the caller checked it at setup (BackendFeatures), so
+// a miss here is a programming error.
+void Ops::require_fused_linear(uint32_t bit, const char *who) const {
+  checker().check(CheckKind::Contract, (device_backend_.fused_ops() & bit) != 0u, who,
+                  bit == LITNICE_BACKEND_FUSED_LINEAR_GELU
+                      ? "LinearImpl::Fused needs LITNICE_BACKEND_FUSED_LINEAR_GELU"
+                      : "LinearImpl::Fused needs LITNICE_BACKEND_FUSED_LINEAR");
+}
 
 void Ops::linear_forward(const TensorView &x, const TensorView &w,
                          const TensorView &bias, Epilogue epilogue,
-                         TensorView &out) const {
+                         TensorView &out, LinearImpl impl) const {
   if (epilogue == Epilogue::GeluTanh) {
-    if ((device_backend_.fused_ops() & kFusedOpLinearGelu) == 0) {
+    if (impl == LinearImpl::Composed) {
       gemm_ranked_matrix_rhs(x, w, out);
       TensorView no_pre;
       add_bias_gelu_rowwise(out, bias, no_pre, out);
       return;
     }
-    check_linear(x, w, bias, out, "Ops linear_forward (gelu)");
+    const char *who = "Ops linear_forward (gelu)";
+    require_fused_linear(LITNICE_BACKEND_FUSED_LINEAR_GELU, who);
+    check_linear(x, w, bias, out, who);
     device_backend_.linear_forward_gelu(x, w, bias, out);
     return;
   }
   const bool relu = epilogue == Epilogue::Relu;
-  if ((device_backend_.fused_ops() & kFusedOpLinear) == 0) {
+  if (impl == LinearImpl::Composed) {
     gemm_ranked_matrix_rhs(x, w, out);
     if (relu) {
       add_bias_relu_rowwise_inplace(out, bias);
@@ -494,25 +542,22 @@ void Ops::linear_forward(const TensorView &x, const TensorView &w,
     return;
   }
   const char *who = "Ops linear_forward";
-  checker().check_rank(w, 2, who);
-  checker().check(CheckKind::Contract,
-                  x.dim(x.rank() - 1) == w.dim(0) &&
-                      out.dim(out.rank() - 1) == w.dim(1),
-                  who, "x [..., in], w [in, out], out [..., out]");
-  checker().check_dims(bias, {1, w.dim(1)}, who);
+  require_fused_linear(LITNICE_BACKEND_FUSED_LINEAR, who);
+  check_linear(x, w, bias, out, who);
   device_backend_.linear_forward(x, w, bias, relu, out);
 }
 
 void Ops::linear_forward_act_aux(const TensorView &x, const TensorView &w,
                                  const TensorView &bias, Epilogue epilogue,
-                                 TensorView &out, TensorView &aux) const {
+                                 TensorView &out, TensorView &aux,
+                                 LinearImpl impl) const {
   const char *who = "Ops linear_forward_act_aux";
   checker().check(CheckKind::Contract, epilogue != Epilogue::None, who,
                   "needs an activation epilogue");
   checker().check_same_shape(aux, out, who);
   checker().check_same_device_dtype(aux, out, who);
-  if (epilogue == Epilogue::GeluTanh &&
-      (device_backend_.fused_ops() & kFusedOpLinearGelu) != 0) {
+  if (epilogue == Epilogue::GeluTanh && impl == LinearImpl::Fused) {
+    require_fused_linear(LITNICE_BACKEND_FUSED_LINEAR_GELU, who);
     check_linear(x, w, bias, out, who);
     device_backend_.linear_forward_gelu_aux(x, w, bias, out, aux);
     return;
@@ -528,10 +573,10 @@ void Ops::linear_forward_act_aux(const TensorView &x, const TensorView &w,
 
 void Ops::linear_backward_input_act(const TensorView &dy, const TensorView &w,
                                     const TensorView &aux, Epilogue epilogue,
-                                    TensorView &dx) const {
+                                    TensorView &dx, LinearImpl impl) const {
   const char *who = "Ops linear_backward_input_act";
-  if (epilogue == Epilogue::GeluTanh &&
-      (device_backend_.fused_ops() & kFusedOpLinearGelu) != 0) {
+  if (epilogue == Epilogue::GeluTanh && impl == LinearImpl::Fused) {
+    require_fused_linear(LITNICE_BACKEND_FUSED_LINEAR_GELU, who);
     checker().check_rank(w, 2, who);
     checker().check(CheckKind::Contract,
                     dy.dim(dy.rank() - 1) == w.dim(1) &&
@@ -550,37 +595,31 @@ void Ops::linear_backward_input_act(const TensorView &dy, const TensorView &w,
 }
 
 void Ops::linear_backward_params(const TensorView &x, const TensorView &dy,
-                                 TensorView &dw, TensorView &dbias) const {
-  if ((device_backend_.fused_ops() & kFusedOpLinear) == 0) {
+                                 TensorView &dw, TensorView &dbias,
+                                 LinearImpl impl) const {
+  if (impl == LinearImpl::Composed) {
     gemm_ranked_reduce_lhs_t(x, dy, dw);
     row_sum(dy, dbias);
     return;
   }
   const char *who = "Ops linear_backward_params";
-  checker().check_rank(dw, 2, who);
-  checker().check(CheckKind::Contract,
-                  x.dim(x.rank() - 1) == dw.dim(0) &&
-                      dy.dim(dy.rank() - 1) == dw.dim(1),
-                  who, "x [..., in], dy [..., out], dw [in, out]");
-  checker().check_dims(dbias, {1, dw.dim(1)}, who);
+  require_fused_linear(LITNICE_BACKEND_FUSED_LINEAR, who);
+  check_linear_params(x, dy, dw, dbias, who);
   device_backend_.linear_backward_params(x, dy, dw, dbias);
 }
 
 void Ops::linear_backward_params_accumulate(const TensorView &x,
                                             const TensorView &dy,
                                             TensorView &dw,
-                                            TensorView &dbias) const {
-  if ((device_backend_.fused_ops() & kFusedOpLinear) == 0) {
+                                            TensorView &dbias,
+                                            LinearImpl impl) const {
+  if (impl == LinearImpl::Composed) {
     gemm_ranked_reduce_lhs_t_accumulate(x, dy, dw);
     row_sum(dy, dbias);
     return;
   }
   const char *who = "Ops linear_backward_params_accumulate";
-  checker().check_rank(dw, 2, who);
-  checker().check(CheckKind::Contract,
-                  x.dim(x.rank() - 1) == dw.dim(0) &&
-                      dy.dim(dy.rank() - 1) == dw.dim(1),
-                  who, "x [..., in], dy [..., out], dw [in, out]");
-  checker().check_dims(dbias, {1, dw.dim(1)}, who);
+  require_fused_linear(LITNICE_BACKEND_FUSED_LINEAR, who);
+  check_linear_params(x, dy, dw, dbias, who);
   device_backend_.linear_backward_params_accumulate(x, dy, dw, dbias);
 }

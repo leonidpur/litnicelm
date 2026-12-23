@@ -40,16 +40,13 @@ class HostPowerTest(unittest.TestCase):
 
 
 OUTPUT = """\
-cuda_cublas_plugin: cuDNN sdpa forward plan 2/3 eng1 (63.4 us; heuristic first choice 115.5 us; selection 151.250 ms)
-cuda_cublas_plugin: cuDNN sdpa backward plan 1/2 eng7 (149.5 us; heuristic first choice 166.9 us; selection 98.750 ms)
 [SteadyState] after 5 warm-up optimizer steps: total=2.000 s steps=200 avg=10.000 ms
 """
 
 
 class SteadyStateParseTest(unittest.TestCase):
-    def test_steady_state_and_plan_selection(self) -> None:
+    def test_steady_state(self) -> None:
         metrics = LitniceLMEngine._steady_state_metrics(SPEC, OUTPUT)
-        self.assertAlmostEqual(metrics["plan_selection_seconds"], 0.25)
         self.assertEqual(metrics["steady_warmup_steps"], 5)
         self.assertEqual(metrics["steady_steps"], 200)
         self.assertAlmostEqual(metrics["steady_step_ms"], 10.0)
@@ -57,11 +54,18 @@ class SteadyStateParseTest(unittest.TestCase):
             metrics["steady_tokens_per_s"], 200 * SPEC.workload.tokens_per_step / 2.0
         )
 
-    def test_without_cudnn_or_steady_line(self) -> None:
-        self.assertEqual(
-            LitniceLMEngine._steady_state_metrics(SPEC, "no such lines\n"),
-            {"plan_selection_seconds": 0.0},
+    def test_refusal_is_only_the_missing_fused_op(self) -> None:
+        refused = (
+            "Fatal error: ModelAlgoFactory: model_algo.preset x needs BIT; "
+            "no loaded backend or overlay provides it (backend b; overlays: none)\n"
         )
+        self.assertTrue(LitniceLMEngine._refusal(refused).startswith("Fatal error"))
+        self.assertEqual(
+            LitniceLMEngine._refusal("Fatal error: cannot load checkpoint /t/best.ckpt\n"), ""
+        )
+
+    def test_without_steady_line(self) -> None:
+        self.assertEqual(LitniceLMEngine._steady_state_metrics(SPEC, "no such lines\n"), {})
 
     def test_cross_check_uses_steady_value(self) -> None:
         check = TrainSpeedVertical._timing_cross_check(

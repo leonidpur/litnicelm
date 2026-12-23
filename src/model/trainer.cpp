@@ -3,6 +3,7 @@
 // https://github.com/leonidpur/litnicelm
 
 #include "trainer.hpp"
+#include "backend/backend_features.hpp"
 
 #include "mean_loss.hpp"
 
@@ -215,6 +216,9 @@ int Trainer::train_entry_point(const Config &cfg, const Command &cmd) {
   const std::unique_ptr<DeviceBackend> backend =
       DeviceBackend::create_instance(runtime_cfg,
                                      session_controller.backend_observers());
+  BackendFeatures(*backend).require(
+      BackendFeature::Training, "train",
+      "an inference-only backend runs infer, infer_batch and inspect, not train");
   const PrecisionPolicy precision =
       PrecisionPolicy::create(runtime_cfg, backend->precision_variants());
   TrainingMemoryManager memory_manager(runtime_cfg, algo, *backend, precision,

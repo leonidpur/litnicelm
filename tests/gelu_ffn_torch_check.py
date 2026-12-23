@@ -24,8 +24,8 @@ what those elements can contribute (their |dout W2^T| propagated through
 |x| and |W1|); the error is measured past that allowance. In bf16_mixed
 the allowance covers dx's differences entirely, so ReLU's dx wiring is
 checked in fp32 (where 12 elements are at the kink). Observed 2026-12-01 for GELU (PyTorch 2.15.0+cpu): fp32
-at most 2.2e-6 (CPU), 6.0e-7 (OpenBLAS), 4.1e-6 (CUDA, RTX 4070, cuBLASLt
-epilogues); bf16_mixed (CUDA) at most 6.5e-3.
+at most 2.2e-6 (CPU), 6.0e-7 (OpenBLAS), 4.1e-6 (CUDA, RTX 4070);
+bf16_mixed (CUDA) at most 6.5e-3.
 
 Exit 0 when every run passed, 1 on a failure, 77 (ctest: skipped) without
 numpy or torch.

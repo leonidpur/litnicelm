@@ -12,7 +12,7 @@
 // Usage: litnice_precision_policy_test <tmp dir> <base config.yaml>
 //                                      <backend plugin .so>...
 
-#include "backend/backend_plugin_api.hpp"
+#include <backend_plugin_api.h>
 #include "backend/device_backend.hpp"
 #include "memory/precision_policy.hpp"
 
@@ -102,7 +102,7 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  const PrecisionPolicy policy = PrecisionPolicy::create(*fp32.cfg, kPrecisionVariantF32);
+  const PrecisionPolicy policy = PrecisionPolicy::create(*fp32.cfg, LITNICE_BACKEND_PRECISION_F32);
   const struct {
     ItemType item;
     const char *name;
@@ -125,7 +125,7 @@ int main(int argc, char **argv) {
          "fp32: ComputeWeight aliases Parameter");
 
   const PrecisionPolicy mixed = PrecisionPolicy::create(
-      *bf16.cfg, kPrecisionVariantF32 | kPrecisionVariantBf16Act);
+      *bf16.cfg, LITNICE_BACKEND_PRECISION_F32 | LITNICE_BACKEND_PRECISION_BF16ACT);
   const struct {
     ItemType item;
     const char *name;

@@ -261,10 +261,10 @@ model:
 ```
 
 `model.activation` is the only FFN choice: every model uses the same FFN,
-`out = act(x W1 + b1) W2 + b2`, built from the backend's linear ops. Where the
-backend has them (cuBLASLt on CUDA), the biases and the activation run in the
-GEMM epilogues; elsewhere, and where cuBLASLt has no algorithm, as a GEMM plus
-one elementwise kernel. `model_algo.ffn` is deprecated: it still parses, so
+`out = act(x W1 + b1) W2 + b2`, built from the backend's linear ops: by
+default each layer runs as a GEMM plus one elementwise kernel;
+`model_algo.ffn_linear: fused_linear` runs them as the backend's fused linear
+ops, where a loaded library provides them. `model_algo.ffn` is deprecated: it still parses, so
 existing configs load, but it is ignored with a one-time warning, and the
 presets no longer set it. `training.diagnostics.bk_ffn_da` is deprecated the
 same way (it no longer produces output; `bk_ffn_dh` checks the gradient
@@ -361,6 +361,10 @@ backend:
 
 Use the CPU backend for the simplest local smoke test. Use OpenBLAS or CUDA when
 the corresponding plugin was built and the config points at the right `.so`.
+
+A backend can also be built out of tree against the plugin SDK's C header
+`include/backend_plugin_api.h` (experimental). See
+[docs/PLUGINS.md](docs/PLUGINS.md#backend-plugins).
 
 ## Workflow Targets
 

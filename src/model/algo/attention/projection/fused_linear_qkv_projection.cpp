@@ -13,12 +13,14 @@ void FusedLinearQkvProjection::set_diagnostics(TrainingDiagnosticsController *di
 }
 
 void FusedLinearQkvProjection::forward(const TensorView &x, TensorView &qkv) {
-  ops_.linear_forward(x, params_.compute_weight, params_.bias, Epilogue::None, qkv);
+  ops_.linear_forward(x, params_.compute_weight, params_.bias, Epilogue::None, qkv,
+                      LinearImpl::Fused);
   cache_x_ = x;
 }
 
 void FusedLinearQkvProjection::backward(const TensorView &dqkv, TensorView &dx) {
-  ops_.linear_backward_params_accumulate(cache_x_, dqkv, params_.dweight, params_.dbias);
+  ops_.linear_backward_params_accumulate(cache_x_, dqkv, params_.dweight, params_.dbias,
+                                         LinearImpl::Fused);
   if (diagnostics_ != nullptr) diagnostics_->bk_attn_dWqkv(idx_, params_.dweight);
   if (diagnostics_ != nullptr) diagnostics_->bk_attn_dbqkv(idx_, params_.dbias);
   ops_.gemm_ranked_matrix_rhs_t(dqkv, params_.compute_weight, dx);

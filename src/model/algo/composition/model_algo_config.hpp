@@ -14,12 +14,16 @@ enum class AttentionImplKind {
   FusedInplace,
   FusedInplaceMultistream,
   CudnnFlash,
+  FlashF32,  // the backend's FP32 fused causal attention (precision fp32)
 };
 
-// The variant in both attention projection slots (QKV and output).
+// The variant of a group of linear layers: both attention projection slots
+// (QKV and output; model_algo.projections), or the FFN's two layers
+// (model_algo.ffn_linear).
 enum class ProjectionKind {
-  Gemm,         // GEMM, then the bias as its own op
-  FusedLinear,  // Ops::linear_forward / linear_backward_params
+  Gemm,         // GEMM, then the bias (and activation) as their own ops
+  FusedLinear,  // the backend's fused linear ops (LITNICE_BACKEND_FUSED_LINEAR,
+                // and LITNICE_BACKEND_FUSED_LINEAR_GELU for a GELU FFN)
 };
 
 // The variant in the output-head slot (final norm and LM head).
@@ -29,6 +33,13 @@ enum class OutputHeadKind {
 
 // The FFN's activation (model.activation): ReLU, or GELU in tanh form
 // (Hugging Face gelu_new).
+// model_algo.residual: Add (the default); TestFused only in builds with
+// LITNICELM_TEST_ALGOS (residual.hpp).
+enum class ResidualKind {
+  Add,
+  TestFused,
+};
+
 enum class ActivationKind {
   Relu,
   GeluTanh,
@@ -54,15 +65,20 @@ struct ModelAlgoConfig {
   AttentionImplKind attention_impl = AttentionImplKind::Unfused;
   PositionEncodingKind position_encoding = PositionEncodingKind::Learned;
   ProjectionKind projections = ProjectionKind::Gemm;
+  ProjectionKind ffn_linear = ProjectionKind::Gemm;
   OutputHeadKind output_head = OutputHeadKind::Unfused;
   ActivationKind activation = ActivationKind::Relu;
+  ResidualKind residual = ResidualKind::Add;
   // Wrap attention in GuardedSelfAttention (model_algo.debug_guards).
   bool debug_guards = false;
 
-  // model_algo.preset, when set, chooses attention, projections and output
-  // head; it then requires model_algo.attention, model_algo.projections and
-  // model_algo.output_head at their defaults. The FFN has no variants: its
-  // activation is model.activation.
+  // model_algo.preset ("" when none).
+  std::string preset;
+
+  // model_algo.preset, when set, chooses attention, projections, ffn_linear
+  // and output head; it then requires model_algo.attention,
+  // model_algo.projections, model_algo.ffn_linear and model_algo.output_head
+  // at their defaults. The FFN's activation is model.activation.
   static ModelAlgoConfig from_config(const Config &cfg);
 
   // The config names, in listing order; parsing accepts exactly these.

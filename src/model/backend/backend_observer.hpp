@@ -67,6 +67,8 @@ enum class OpId : uint32_t {
   LinearForwardGelu,
   LinearForwardGeluAux,
   LinearBackwardInputDgelu,
+  CausalAttentionF32Forward,
+  CausalAttentionF32Backward,
   Count,
 };
 

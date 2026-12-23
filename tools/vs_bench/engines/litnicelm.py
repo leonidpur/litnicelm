@@ -42,7 +42,7 @@ ATTENTION_BACKENDS = MappingProxyType(
         "fused_inplace_multistream": (
             "per-head GEMMs + one fused scaled causal softmax, heads on multiple streams"
         ),
-        "cudnn_flash": "cuDNN fused flash attention (SDPA, no score matrix)",
+        "cudnn_flash": "the backend's fused causal attention (no score matrix)",
     }
 )
 
@@ -59,7 +59,6 @@ ADAPTER_PARAMS = MappingProxyType(
             r"\[SteadyState\] after (\d+) warm-up optimizer steps: "
             r"total=([0-9.]+) s steps=(\d+)"
         ),
-        "plan_selection.pattern": r"cuDNN sdpa .* selection ([0-9.]+) ms\)",
     }
 )
 
@@ -151,6 +150,7 @@ class LitniceLMEngine(Engine):
             )
             for attention_mode in self.attention_modes(spec)
             if self._runs_in(attention_mode, precision)
+            and self._backend_runs(spec, precision, attention_mode)
         )
 
     def run_speed(
@@ -361,6 +361,41 @@ class LitniceLMEngine(Engine):
         only = self._registered_attention().get(attention_mode, "")
         return not only or only == self._native_precision(precision)
 
+    # The host's refusal of a mode that needs a fused op no loaded library
+    # provides (ModelAlgoFactory).
+    REFUSAL_MARKER = "no loaded backend or overlay provides it"
+
+    @classmethod
+    def _refusal(cls, output: str) -> str:
+        """The refusal line in `litnicelm inspect` output, or ""."""
+        return next(
+            (line.strip() for line in output.splitlines() if cls.REFUSAL_MARKER in line), ""
+        )
+
+    def _backend_runs(self, spec: ComparisonSpec, precision: str, attention_mode: str) -> bool:
+        """Whether the configured backend (and its overlays) runs this mode.
+        `litnicelm inspect` builds the model first and refuses a mode that
+        needs a fused op no loaded library provides; such a mode is not
+        measured. Any other inspect failure (e.g. no checkpoint yet) leaves
+        the mode to the measured run. Probed once per (precision, mode)."""
+        cache = self.__dict__.setdefault("_backend_runs_cache", {})
+        if (precision, attention_mode) in cache:
+            return cache[(precision, attention_mode)]
+        with tempfile.TemporaryDirectory(prefix="litnicelm_vs_bench_probe_") as temporary:
+            config = self.write_config(spec, precision, attention_mode, Path(temporary))
+            completed = subprocess.run(
+                [str(self.binary), "inspect", "--config", str(config)],
+                cwd=REPOSITORY,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        refusal = self._refusal(completed.stdout + completed.stderr)
+        if refusal:
+            print(f"LitniceLM {precision} {attention_mode}: not measured ({refusal})")
+        cache[(precision, attention_mode)] = not refusal
+        return not refusal
+
     @property
     def binary(self) -> Path:
         return REPOSITORY / str(ADAPTER_PARAMS["binary"])
@@ -520,12 +555,8 @@ class LitniceLMEngine(Engine):
 
     @staticmethod
     def _steady_state_metrics(spec: ComparisonSpec, output: str) -> dict[str, float | int]:
-        """[SteadyState] throughput after warm-up and the one-time cuDNN plan
-        selection cost (0 when no cuDNN plan was chosen in this process)."""
-        selections = re.findall(str(ADAPTER_PARAMS["plan_selection.pattern"]), output)
-        metrics: dict[str, float | int] = {
-            "plan_selection_seconds": sum(float(ms) for ms in selections) / 1000.0
-        }
+        """[SteadyState] throughput after warm-up."""
+        metrics: dict[str, float | int] = {}
         lines = re.findall(str(ADAPTER_PARAMS["steady_state.pattern"]), output)
         if len(lines) == 1:
             warmup, total, steps = int(lines[0][0]), float(lines[0][1]), int(lines[0][2])

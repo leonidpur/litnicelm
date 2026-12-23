@@ -4,6 +4,13 @@ project(litnicelm LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Test-only algo variants, selected only by test configs: model_algo.residual
+# test_fused (src/model/algo/residual.hpp), which tests backend overlays.
+option(LITNICELM_TEST_ALGOS "Accept the test-only model_algo variants" ON)
+if(LITNICELM_TEST_ALGOS)
+  add_compile_definitions(LITNICELM_TEST_ALGOS=1)
+endif()
+
 # --- 1. Dependencies ---
 find_package(PkgConfig REQUIRED)
 # pkg-config will now find these since we installed protobuf-lite and libsentencepiece-dev
@@ -105,6 +112,7 @@ target_compile_definitions(litnice_core PRIVATE LITNICELM_HAVE_SENTENCEPIECE=1)
 
 add_library(litnice_backend_cpu SHARED
     src/model/backend/device_backend.cpp
+    src/model/backend/backend_overlays.cpp
     src/model/backend/backend_observer.cpp
     src/model/backend/observed_backend.cpp
     src/model/backend/backend_plugin_cpu.cpp
@@ -408,6 +416,15 @@ add_test(NAME precision_policy
                  ${CMAKE_CURRENT_BINARY_DIR}/precision_policy_test_tmp
                  ${CMAKE_CURRENT_SOURCE_DIR}/conf/char_book_abcdef_cpu.yaml
                  ${PRECISION_POLICY_TEST_PLUGINS})
+
+# The backend C ABI: LitniceBackendApiV1's layout is pinned at compile time;
+# every backend plugin's table is well formed and a failing op returns an
+# error code with its message.
+add_executable(litnice_backend_abi_layout_test tests/backend_abi_layout_test.cpp)
+target_include_directories(litnice_backend_abi_layout_test PRIVATE include)
+target_link_libraries(litnice_backend_abi_layout_test PRIVATE litnicelm_utils ${CMAKE_DL_LIBS})
+add_test(NAME backend_abi_layout
+         COMMAND litnice_backend_abi_layout_test ${PRECISION_POLICY_TEST_PLUGINS})
 
 # Compute weights: fp32 aliases the parameters; the BF16 layout holds the
 # GEMM weights; the sync rounds each parameter to its BF16 compute weight.

@@ -109,7 +109,15 @@ std::string config_to_yaml(const Config &cfg) {
     << (cfg.precision == Precision::Bf16Mixed ? "bf16_mixed" : "fp32") << "\n\n";
 
   y << "backend:\n"
-    << "  library: " << quoted(cfg.backend.library) << "\n\n";
+    << "  library: " << quoted(cfg.backend.library) << "\n";
+  if (!cfg.backend.overlays.empty()) {
+    y << "  overlays: [";
+    for (size_t i = 0; i < cfg.backend.overlays.size(); ++i) {
+      y << (i == 0 ? "" : ", ") << quoted(cfg.backend.overlays[i]);
+    }
+    y << "]\n";
+  }
+  y << "\n";
 
   y << "tokenizer:\n"
     << "  type: " << quoted(cfg.tokenizer.type) << "\n"
@@ -153,7 +161,13 @@ std::string config_to_yaml(const Config &cfg) {
     << "  position_encoding: " << quoted(cfg.model_algo.position_encoding)
     << "\n"
     << "  projections: " << quoted(cfg.model_algo.projections) << "\n"
+    << "  ffn_linear: " << quoted(cfg.model_algo.ffn_linear) << "\n"
     << "  output_head: " << quoted(cfg.model_algo.output_head) << "\n";
+#ifdef LITNICELM_TEST_ALGOS
+  if (cfg.model_algo.residual != "add") {
+    y << "  residual: " << quoted(cfg.model_algo.residual) << "\n";
+  }
+#endif
   if (cfg.model_algo.debug_guards) {
     y << "  debug_guards: true\n";
   }

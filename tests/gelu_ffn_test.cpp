@@ -4,19 +4,18 @@
 
 // FeedForward (the only FFN; activation from model.activation) on one
 // backend plugin:
-//   - the fused path against the fallback path: FeedForward on the backend
-//     as it reports its ops (cuBLASLt's fused epilogues where it has
-//     kFusedOpLinear / kFusedOpLinearGelu) against FeedForward on the same
-//     backend with both bits masked off (Ops' GEMM + elementwise fallback):
-//     forward output, input gradient and all four parameter gradients, and
-//     the inference forward (max_seq_len tokens, and 13: a strided prefix
-//     of ffn.h); for ReLU and GELU (tanh), in FP32 and, where the backend has
-//     the _bf16act variant, BF16 activations. On a backend without the bits
-//     both sides take the fallback, so they must agree exactly;
+//   - model_algo.ffn_linear fused_linear against gemm, where a loaded
+//     library provides LITNICE_BACKEND_FUSED_LINEAR (and, for GELU,
+//     LITNICE_BACKEND_FUSED_LINEAR_GELU): forward output, input gradient and
+//     all four parameter gradients, and the inference forward (max_seq_len
+//     tokens, and 13: a strided prefix of ffn.h); for ReLU and GELU (tanh),
+//     in FP32 and, where the backend has the _bf16act variant, BF16
+//     activations. Without the bits, fused_linear (and the presets that use
+//     it) is refused at setup, naming the bit;
 //   - config: model.activation defaults to relu, gelu_tanh is accepted, an
 //     unknown activation is rejected; the deprecated keys model_algo.ffn
 //     (every former variant name) and training.diagnostics.bk_ffn_da still
-//     load; every preset builds FeedForward;
+//     load; every preset builds FeedForward where the backend has its bits;
 //   - the temp arena: training and inference layouts hold exactly the FFN
 //     slices FeedForward uses (training ffn.h, ffn.da and, for GELU, ffn.a;
 //     inference ffn.h only), TensorStore's views of them sit at the
@@ -33,12 +32,11 @@
 //   dw2, db2 there, for tests/gelu_ffn_torch_check.py; exits 77 when the
 //   backend lacks the precision.
 
-#include "backend/backend_plugin_api.hpp"
+#include <backend_plugin_api.h>
 #include "backend/device_backend.hpp"
 #include "checkpoint.hpp"
 #include "config_yaml.hpp"
 #include "ffn/feed_forward.hpp"
-#include "fused_ops_mask_backend.hpp"
 #include "memory/compute_weight_sync.hpp"
 #include "memory/gradient_store.hpp"
 #include "memory/named_layout.hpp"
@@ -223,10 +221,18 @@ private:
   std::unique_ptr<IFFN> ffn_;
 };
 
-ModelAlgoConfig algo_config(ActivationKind activation) {
+ModelAlgoConfig algo_config(ActivationKind activation,
+                            ProjectionKind ffn_linear = ProjectionKind::Gemm) {
   ModelAlgoConfig c;
   c.activation = activation;
+  c.ffn_linear = ffn_linear;
   return c;
+}
+
+// The bits model_algo.ffn_linear fused_linear needs for this activation.
+uint32_t fused_linear_bits(ActivationKind activation) {
+  return LITNICE_BACKEND_FUSED_LINEAR |
+         (activation == ActivationKind::GeluTanh ? LITNICE_BACKEND_FUSED_LINEAR_GELU : 0u);
 }
 
 // max |got - want| <= abs_tol + rel_tol * max |want| over the tensor.
@@ -312,13 +318,12 @@ std::vector<float> run_inference(const Config &cfg, DeviceBackend &backend,
   return download(backend, out);
 }
 
-// FeedForward on the backend's fused ops against FeedForward on the
-// fallback (the same backend with the fused-linear bits masked off),
-// training and inference.
+// FeedForward with ffn_linear fused_linear against FeedForward with gemm on
+// the same backend, training and inference.
 void compare_paths(const Config &cfg, DeviceBackend &backend,
-                   DeviceBackend &fallback, ActivationKind activation,
-                   const std::string &label, bool bf16) {
-  const ModelAlgoConfig algo = algo_config(activation);
+                   ActivationKind activation, const std::string &label, bool bf16) {
+  const ModelAlgoConfig algo = algo_config(activation, ProjectionKind::FusedLinear);
+  const ModelAlgoConfig gemm = algo_config(activation);
   for (const ModelRole role : {ModelRole::Training, ModelRole::Inference}) {
     Rig rig(cfg, backend, algo, role);
     expect(dynamic_cast<FeedForward *>(&rig.ffn()) != nullptr,
@@ -328,11 +333,10 @@ void compare_paths(const Config &cfg, DeviceBackend &backend,
   const Inputs in = make_inputs(
       cfg, static_cast<int64_t>(cfg.training.batch_size * cfg.training.train_seq_len));
   const FfnResult got = run_training(cfg, backend, algo, in);
-  const FfnResult want = run_training(cfg, fallback, algo, in);
-  // FP32: cuBLASLt's epilogues and summation order against GEMM + kernels
-  // (observed 2e-6 of the largest value, RTX 4070). BF16: the fused DGELU
-  // rounds dh once from FP32 where the fallback rounds dout W2^T first, so
-  // dh and what follows from it differ by about one BF16 ulp.
+  const FfnResult want = run_training(cfg, backend, gemm, in);
+  // FP32: a fused epilogue's summation order against GEMM + kernels. BF16:
+  // a fused DGELU may round dh once from FP32 where gemm rounds dout W2^T
+  // first, so dh and what follows from it differ by about one BF16 ulp.
   const double rel = bf16 ? 1e-2 : 2e-5;
   const double abs_tol = bf16 ? 1e-3 : 1e-5;
   compare(label + ": forward out", got.out, want.out, rel, abs_tol);
@@ -342,14 +346,14 @@ void compare_paths(const Config &cfg, DeviceBackend &backend,
   compare(label + ": dW2", got.dw2, want.dw2, rel, abs_tol);
   compare(label + ": db2", got.db2, want.db2, rel, abs_tol);
 
-  // The full window (contiguous ffn.h: cuBLASLt's epilogue where it has
-  // one) and a shorter prompt (a strided prefix of ffn.h: the fallback).
+  // The full window (contiguous ffn.h) and a shorter prompt (a strided
+  // prefix of ffn.h).
   for (const int64_t seq_len : {static_cast<int64_t>(cfg.model.max_seq_len),
                                 int64_t{13}}) {
     compare(label + ": inference forward out, " + std::to_string(seq_len) +
                 " tokens",
             run_inference(cfg, backend, algo, in, seq_len),
-            run_inference(cfg, fallback, algo, in, seq_len), rel, abs_tol);
+            run_inference(cfg, backend, gemm, in, seq_len), rel, abs_tol);
   }
 }
 
@@ -453,7 +457,7 @@ void write_f32(const std::string &path, const std::vector<float> &v) {
 int run_io(Config cfg, DeviceBackend &backend, const std::string &dir,
            const std::string &precision, const std::string &activation) {
   const bool bf16 = precision == "bf16_mixed";
-  if (bf16 && (backend.precision_variants() & kPrecisionVariantBf16Act) == 0) {
+  if (bf16 && (backend.precision_variants() & LITNICE_BACKEND_PRECISION_BF16ACT) == 0) {
     std::cout << "[SKIP] bf16_mixed: backend has no _bf16act variant\n";
     return 77;
   }
@@ -501,6 +505,16 @@ std::string config_error(const Config &cfg, ModelAlgoConfig *out = nullptr) {
   }
 }
 
+// The setup error building a training Rig, or "" when it builds.
+std::string rig_error(const Config &cfg, DeviceBackend &backend, const ModelAlgoConfig &algo) {
+  try {
+    Rig rig(cfg, backend, algo, ModelRole::Training);
+    return "";
+  } catch (const std::exception &e) {
+    return e.what();
+  }
+}
+
 // model_algo.ffn (any former variant, also next to a preset) and
 // training.diagnostics.bk_ffn_da still load from YAML (each with a one-time
 // deprecation warning in the log) and the factory builds FeedForward.
@@ -508,7 +522,7 @@ void check_deprecated_keys(const Config &base, DeviceBackend &backend) {
   const std::string path = (std::filesystem::temp_directory_path() /
                             ("litnice_gelu_ffn_test_" + std::to_string(::getpid()) + ".yaml"))
                                .string();
-  for (const std::string preset : {"", "portable_fused"}) {
+  for (const std::string preset : {"", "unfused"}) {
     for (const std::string ffn : {"reference", "fused_bias_relu",
                                   "inplace_fused_bias_relu", "fused_linear"}) {
       Config cfg = base;
@@ -556,16 +570,65 @@ void check_config(const Config &base, DeviceBackend &backend) {
 
   check_deprecated_keys(base, backend);
 
+  // model_algo.ffn_linear: gemm by default, fused_linear accepted, unknown
+  // names and a preset next to it rejected.
+  {
+    Config c = base;
+    expect(config_error(c, &algo).empty() && algo.ffn_linear == ProjectionKind::Gemm,
+           "config: model_algo.ffn_linear defaults to gemm");
+    c.model_algo.ffn_linear = "fused_linear";
+    expect(config_error(c, &algo).empty() && algo.ffn_linear == ProjectionKind::FusedLinear,
+           "config: model_algo.ffn_linear fused_linear accepted");
+    c.model_algo.ffn_linear = "fused";
+    expect(!config_error(c).empty(), "config: unknown model_algo.ffn_linear rejected");
+    c.model_algo.ffn_linear = "fused_linear";
+    c.model_algo.preset = "unfused";
+    const std::string conflict = config_error(c);
+    expect(conflict.find("model_algo.ffn_linear (fused_linear)") != std::string::npos,
+           "config: model_algo.ffn_linear next to a preset rejected (" + conflict + ")");
+  }
+
+  // Without the bits, fused_linear and the presets using it are refused at
+  // setup, naming the option and the bit.
+  for (const ActivationKind activation : {ActivationKind::Relu, ActivationKind::GeluTanh}) {
+    const uint32_t bits = fused_linear_bits(activation);
+    if ((backend.fused_ops() & bits) == bits) continue;
+    const std::string missing = (backend.fused_ops() & LITNICE_BACKEND_FUSED_LINEAR) == 0
+                                    ? "LITNICE_BACKEND_FUSED_LINEAR;"
+                                    : "LITNICE_BACKEND_FUSED_LINEAR_GELU;";
+    Config run = base;
+    run.precision = Precision::Fp32;
+    const std::string what = ModelAlgoConfig::activation_name(activation);
+    const std::string error =
+        rig_error(run, backend, algo_config(activation, ProjectionKind::FusedLinear));
+    expect(error.find("model_algo.ffn_linear fused_linear") != std::string::npos &&
+               error.find("needs " + missing) != std::string::npos,
+           "setup: " + what + " ffn_linear fused_linear refused without the bit (" + error + ")");
+    ModelAlgoConfig preset_algo;
+    run.model.activation = what;
+    run.model_algo.preset = "portable_fused";
+    expect(config_error(run, &preset_algo).empty(), "config: preset portable_fused accepted");
+    const std::string preset_error = rig_error(run, backend, preset_algo);
+    expect(preset_error.find("model_algo.preset portable_fused needs LITNICE_BACKEND_FUSED_LINEAR") !=
+               std::string::npos,
+           "setup: " + what + " preset portable_fused refused without the bit (" +
+               preset_error + ")");
+  }
+
   cfg.model.activation = "gelu_tanh";
   for (const std::string preset : {"unfused", "portable_fused", "max_fused"}) {
     cfg.model_algo.preset = preset;
     expect(config_error(cfg, &algo).empty() && algo.activation == ActivationKind::GeluTanh,
            "config: preset " + preset + " + gelu_tanh accepted");
-    // Build the preset's model where the backend runs it (max_fused needs
-    // cuDNN attention and BF16 activations).
+    // Build the preset's model where the backend runs it (portable_fused and
+    // max_fused need the fused linear bits; max_fused also the BF16 fused
+    // attention and BF16 activations).
     const bool max_fused = preset == "max_fused";
-    if (max_fused && (backend.fused_ops() & kFusedOpCausalAttentionBf16Act) == 0) {
-      std::cout << "[SKIP] config: preset max_fused model (no cuDNN attention)\n";
+    const uint32_t needs =
+        (preset == "unfused" ? 0u : fused_linear_bits(ActivationKind::GeluTanh)) |
+        (max_fused ? LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_BF16ACT : 0u);
+    if ((backend.fused_ops() & needs) != needs) {
+      std::cout << "[SKIP] config: preset " << preset << " model (bits not provided)\n";
       continue;
     }
     Config run = cfg;
@@ -604,14 +667,13 @@ int main(int argc, char **argv) {
     return run_io(cfg, *backend, argv[4], argv[5], argc == 7 ? argv[6] : "gelu_tanh");
   }
   const uint32_t fused = backend->fused_ops();
-  std::cout << "FeedForward tests on " << argv[2] << " (kFusedOpLinear "
-            << ((fused & kFusedOpLinear) != 0 ? "yes" : "no")
-            << ", kFusedOpLinearGelu "
-            << ((fused & kFusedOpLinearGelu) != 0 ? "yes" : "no") << ")\n";
-  FusedOpsMaskBackend fallback(*backend, kFusedOpLinear | kFusedOpLinearGelu);
+  std::cout << "FeedForward tests on " << argv[2] << " (LITNICE_BACKEND_FUSED_LINEAR "
+            << ((fused & LITNICE_BACKEND_FUSED_LINEAR) != 0 ? "yes" : "no")
+            << ", LITNICE_BACKEND_FUSED_LINEAR_GELU "
+            << ((fused & LITNICE_BACKEND_FUSED_LINEAR_GELU) != 0 ? "yes" : "no") << ")\n";
 
   std::vector<Precision> precisions{Precision::Fp32};
-  if ((backend->precision_variants() & kPrecisionVariantBf16Act) != 0) {
+  if ((backend->precision_variants() & LITNICE_BACKEND_PRECISION_BF16ACT) != 0) {
     precisions.push_back(Precision::Bf16Mixed);
   } else {
     std::cout << "[SKIP] bf16_mixed (backend has no _bf16act variant)\n";
@@ -621,10 +683,14 @@ int main(int argc, char **argv) {
     const bool bf16 = precision == Precision::Bf16Mixed;
     const std::string p = bf16 ? "bf16_mixed" : "fp32";
     for (const ActivationKind activation : {ActivationKind::Relu, ActivationKind::GeluTanh}) {
-      compare_paths(cfg, *backend, fallback, activation,
-                    p + " " + ModelAlgoConfig::activation_name(activation) +
-                        ", fused vs fallback",
-                    bf16);
+      const std::string label = p + " " + ModelAlgoConfig::activation_name(activation) +
+                                ", ffn_linear fused_linear vs gemm";
+      const uint32_t bits = fused_linear_bits(activation);
+      if ((fused & bits) != bits) {
+        std::cout << "[SKIP] " << label << " (bits not provided)\n";
+        continue;
+      }
+      compare_paths(cfg, *backend, activation, label, bf16);
     }
   }
 

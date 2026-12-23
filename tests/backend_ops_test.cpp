@@ -24,7 +24,7 @@
 //
 // Usage: litnice_backend_ops_test <path to backend plugin .so> [--bf16act]
 
-#include "backend/backend_plugin_api.hpp"
+#include <backend_plugin_api.h>
 #include "backend/device_backend.hpp"
 #include "gpu_op_timer.hpp"
 #include "tensor.hpp"
@@ -1112,7 +1112,7 @@ int main(int argc, char **argv) {
   if (bf16act) {
     // The variants compared below are what the plugin reports.
     const bool reported =
-        (plugin->precision_variants() & kPrecisionVariantBf16Act) != 0;
+        (plugin->precision_variants() & LITNICE_BACKEND_PRECISION_BF16ACT) != 0;
     std::cout << (reported ? "[PASS] " : "[FAIL] ")
               << "plugin reports the _bf16act variant\n";
     if (!reported) {
@@ -1163,7 +1163,7 @@ int main(int argc, char **argv) {
     }
   }
   op_timer.stop();
-  const BackendTimingReport timing = observed_plugin->timing_report();
+  const LitniceBackendTimingReport timing = observed_plugin->timing_report();
   const bool timing_ok = timing.total_count > 0 && timing.dropped_marks == 0;
   std::cout << (timing_ok ? "[PASS] " : "[FAIL] ")
             << "ObservedBackend preserved " << observed_case_count

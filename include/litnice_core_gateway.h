@@ -25,6 +25,7 @@
 
 #include <stdint.h>
 
+#include "litnice_types.h"
 #include "litnicelm_utils/tensor_view_struct.h"
 
 #ifdef __cplusplus
@@ -77,7 +78,7 @@ typedef struct LitniceCoreGatewayV1 {
                 TensorViewStruct *out, uint32_t n_out,
                 const LitniceGatewayParam *params, uint32_t n_params, char *err,
                 uint32_t err_len);
-  // 1 when invoke() accepts op from in_dtype to out_dtype (DType values; the
+  // 1 when invoke() accepts op from in_dtype to out_dtype (LITNICE_DTYPE_*; the
   // same dtype twice for ALLOC, FREE, COPY and TO_HOST); else 0, with the
   // reason in err. An unknown op gives 0.
   int (*supports)(void *ctx, uint32_t op, uint32_t in_dtype, uint32_t out_dtype,

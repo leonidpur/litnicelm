@@ -24,6 +24,7 @@ TransformerLayer::TransformerLayer(int layer_index, const Config &cfg,
       algo_factory.create_attention(layer_index, cfg, tensor_store,
                                     gradient_store, ops, position_encoding);
   ffn_ = algo_factory.create_ffn(layer_index, cfg, tensor_store, gradient_store, ops);
+  residual_ = algo_factory.create_residual(ops);
   check_contract();
 }
 
@@ -80,12 +81,12 @@ void TransformerLayer::forward(const TensorView &x, TensorView &out,
 
   ops_.layernorm(x, ln1_gamma, ln1_beta, ln1);
   attn_->forward(ln1, attn_out, first_position);
-  ops_.add(x, attn_out, y);
+  residual_->add(x, attn_out, y);
 
   ops_.layernorm(y, ln2_gamma, ln2_beta, ln2);
   ffn_->forward(ln2, ffn_out);
 
-  ops_.add(y, ffn_out, out);
+  residual_->add(y, ffn_out, out);
 
   cache_x_ = x;
   cache_y_ = y;

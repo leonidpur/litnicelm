@@ -10,6 +10,10 @@
 #include <utility>
 
 namespace {
+const char *const kFlashF32NeedsFp32 =
+    "ModelAlgoConfig: model_algo.attention flash_f32 needs precision fp32 (every "
+    "tensor FP32); under bf16_mixed use cudnn_flash or another attention";
+
 template <typename Kind>
 using NameTable = std::vector<std::pair<std::string, Kind>>;
 
@@ -19,6 +23,7 @@ const NameTable<AttentionImplKind> &attention_table() {
       {"fused_inplace", AttentionImplKind::FusedInplace},
       {"fused_inplace_multistream", AttentionImplKind::FusedInplaceMultistream},
       {"cudnn_flash", AttentionImplKind::CudnnFlash},
+      {"flash_f32", AttentionImplKind::FlashF32},
   };
   return table;
 }
@@ -38,6 +43,15 @@ const NameTable<OutputHeadKind> &output_head_table() {
   return table;
 }
 
+const NameTable<ResidualKind> &residual_table() {
+  static const NameTable<ResidualKind> table{
+      {"add", ResidualKind::Add},
+#ifdef LITNICELM_TEST_ALGOS
+      {"test_fused", ResidualKind::TestFused},
+#endif
+  };
+  return table;
+}
 const NameTable<ActivationKind> &activation_table() {
   static const NameTable<ActivationKind> table{
       {"relu", ActivationKind::Relu},
@@ -100,7 +114,12 @@ AttentionImplKind ModelAlgoConfig::attention_of(AttentionCoreKind core) {
 }
 
 ModelAlgoConfig ModelAlgoConfig::from_config(const Config &cfg) {
-  return parse_kinds(cfg);
+  ModelAlgoConfig out = parse_kinds(cfg);
+  // A config error, refused before any backend is loaded.
+  if (out.attention_impl == AttentionImplKind::FlashF32 && cfg.precision != Precision::Fp32) {
+    throw std::runtime_error(kFlashF32NeedsFp32);
+  }
+  return out;
 }
 
 ModelAlgoConfig ModelAlgoConfig::parse_kinds(const Config &cfg) {
@@ -111,11 +130,14 @@ ModelAlgoConfig ModelAlgoConfig::parse_kinds(const Config &cfg) {
   out.activation = parse(activation_table(), cfg.model.activation,
                          "model.activation");
   out.debug_guards = cfg.model_algo.debug_guards;
+  out.residual = parse(residual_table(), cfg.model_algo.residual, "model_algo.residual");
   if (cfg.model_algo.preset.empty()) {
     out.attention_impl = parse(attention_table(), cfg.model_algo.attention,
                                "model_algo.attention");
     out.projections = parse(projection_table(), cfg.model_algo.projections,
                             "model_algo.projections");
+    out.ffn_linear = parse(projection_table(), cfg.model_algo.ffn_linear,
+                           "model_algo.ffn_linear");
     out.output_head = parse(output_head_table(), cfg.model_algo.output_head,
                             "model_algo.output_head");
     return out;
@@ -123,19 +145,23 @@ ModelAlgoConfig ModelAlgoConfig::parse_kinds(const Config &cfg) {
   const ModelAlgoRuntimeConfig defaults;
   if (cfg.model_algo.attention != defaults.attention ||
       cfg.model_algo.projections != defaults.projections ||
+      cfg.model_algo.ffn_linear != defaults.ffn_linear ||
       cfg.model_algo.output_head != defaults.output_head) {
     throw std::runtime_error(
         "ModelAlgoConfig: model_algo.preset " + cfg.model_algo.preset +
-        " chooses attention, projections and output_head; remove"
+        " chooses attention, projections, ffn_linear and output_head; remove"
         " model_algo.attention (" +
         cfg.model_algo.attention + "), model_algo.projections (" +
-        cfg.model_algo.projections + ") and model_algo.output_head (" +
+        cfg.model_algo.projections + "), model_algo.ffn_linear (" +
+        cfg.model_algo.ffn_linear + ") and model_algo.output_head (" +
         cfg.model_algo.output_head + ")");
   }
   const LayerComposition composition =
       LayerComposition::preset(cfg.model_algo.preset);
+  out.preset = cfg.model_algo.preset;
   out.attention_impl = attention_of(composition.core);
   out.projections = composition.projections;
+  out.ffn_linear = composition.ffn_linear;
   out.output_head = composition.output_head;
   return out;
 }
@@ -150,7 +176,9 @@ bool ModelAlgoConfig::attention_is_experimental(const std::string &name) {
 }
 
 std::string ModelAlgoConfig::attention_precision(const std::string &name) {
-  return name == "cudnn_flash" ? "bf16_mixed" : "";
+  if (name == "cudnn_flash") return "bf16_mixed";
+  if (name == "flash_f32") return "fp32";
+  return "";
 }
 
 const std::vector<std::string> &ModelAlgoConfig::position_encoding_names() {

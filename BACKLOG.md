@@ -53,20 +53,6 @@ open: training and validation logits (deliberately not changed).
   backward: one more `B * S * d_ff` slice per layer than with ReLU.
   A variant could drop `ffn.a` and recompute `gelu(h)` into a shared buffer
   before `dW2 = a^T dout`, trading one elementwise pass for that memory.
-- **DGELU_BGRAD for db1.** `db1` is a separate BGRADA GEMM (in
-  `linear_backward_params_accumulate`). `CUBLASLT_EPILOGUE_DGELU_BGRAD` would
-  produce dh and db1 in the input-gradient GEMM; it needs a contract for a
-  bias gradient that the weight-gradient GEMM then does not compute.
-- **BF16 GELU forward epilogues.** As with BIAS/RELU_BIAS (Phase 4 follow-up
-  below), CUDA 12.2's cuBLASLt has no GELU_AUX_BIAS or GELU_BIAS algorithm
-  for a BF16 output with an F32 bias, so bf16_mixed runs the GEMM plus
-  `add_bias_gelu_rowwise`. BF16 DGELU (no bias) does run in cuBLASLt.
-- **cuBLASLt skipped for prefix views.** `CublasLtLinear::try_*` require
-  `is_contiguous()`, which compares every stride. A batch-1 prefix of a
-  temp slice (inference with fewer tokens than `max_seq_len`, and every
-  decode step) has a non-matching outer stride although its rows are
-  contiguous, so those calls fall back to the GEMM plus kernel, for ReLU as
-  for GELU. Found while testing the GELU inference path; not changed.
 - **vs_bench / PyTorch tools reject GELU.** `tools/vs_bench/engines/torch_model.py`
   and `tools/litnicelm_vs_pytorch/litnicelm_torch.py` raise on any
   `activation_function` other than `relu`, so exported `gelu_new` models
@@ -79,102 +65,14 @@ open: training and validation logits (deliberately not changed).
 `FeedForward` is the only FFN (`model.activation` chooses ReLU or GELU);
 `model_algo.ffn` is deprecated.
 
-- **Backend switch for fused ops.** With the FFN variants gone, comparing the
-  fused path against GEMM + kernel needs a way to turn the backend's fused
-  ops off: a config or environment switch that masks `fused_ops()` (as
-  `tests/fused_ops_mask_backend.hpp` does in the tests), for benchmarking and
-  debugging.
 - **Rename `Epilogue` to `Activation`, merge with `ActivationKind`.** Ops'
   `Epilogue {None, Relu, GeluTanh}` and the config's `ActivationKind {Relu,
   GeluTanh}` describe the same choice; the factory converts one into the
   other.
-- **Consolidate the CUDA plugin on cuBLASLt.** The plugin's linear ops run
-  through cuBLASLt where it has an algorithm and through cuBLAS GEMM plus
-  kernels otherwise; one cuBLASLt path (with the kernels only for what it
-  cannot do) would remove the duplicate code.
-- **Fused ReLU backward.** ReLU's backward is always a GEMM plus the in-place
-  `relu_backward` kernel. cuBLASLt's RELU_AUX_BIAS forward (which writes the
-  ReLU bit mask as aux) with the DRELU backward epilogue would fuse it, as
-  GELU_AUX_BIAS / DGELU do for GELU.
-- **COMPARISON.md fusion ladder.** Its `unfused` and `fused_inplace` rows were
-  recorded with vs_bench's then `model_algo.ffn: inplace_fused_bias_relu`
-  (GEMM, then bias + ReLU as one kernel). vs_bench no longer sets the FFN, so
-  re-running those rows now uses `FeedForward` (cuBLASLt epilogues on CUDA).
-  Re-run, or note the commit the rows belong to.
-- **FP32 ReLU training 0.9% slower than the old `inplace_fused_bias_relu`.**
-  Measured after the consolidation (RTX 4070 Laptop, SM clock locked at
-  1500 MHz, CUDA 12.2, driver 580.95.05; 6 layers, d_model 384, d_ff 1536,
-  seq 1024, batch 1, attention `fused_inplace`; steady-state ms per optimizer
-  step after 50 warm-up steps, median of 3 interleaved runs):
-
-  | precision, activation | old variant | old ms/step | `FeedForward` |
-  |---|---|---|---|
-  | fp32, ReLU | `inplace_fused_bias_relu` | 25.07 | 25.29 (+0.9%) |
-  | fp32, ReLU | `fused_bias_relu` | 25.12 | |
-  | fp32, ReLU | `fused_linear` | 25.26 | |
-  | fp32, ReLU | `reference` | 25.32 | |
-  | bf16_mixed, ReLU | `inplace_fused_bias_relu` | 14.84 | 14.43 (−2.8%) |
-  | bf16_mixed, ReLU | `fused_linear` | 14.43 | |
-  | fp32 / bf16_mixed, GELU | `fused_linear` (GELU) | 25.44 / 14.62 | 25.43 / 14.63 |
-
-  Losses are identical, and so is inference (prefill and decode use prefix
-  views, which take GEMM + kernel; see "cuBLASLt skipped for prefix views").
-  Only fp32 ReLU training lost; `FeedForward` matches the old `fused_linear`,
-  which had the same op sequence. Cause and fix: "cuBLASLt plan selection"
-  below.
-
-  Reproduce (evidence in `$LITNICELM_WORK_ROOT/perf_ffn/`; baseline is
-  `f504271` built in `perf_ffn/base_build`, current is `build-ffn`):
-  `sudo nvidia-smi -lgc 1500,1500; perf_ffn/run.sh cuda cublas_plugin
-  "fp32 bf16_mixed" 3; sudo nvidia-smi -rgc` (results in
-  `perf_ffn/cuda/results.tsv`).
-- **cuBLASLt plan selection.** In fp32 the RELU_BIAS forward epilogue is
-  slower than a cuBLAS GEMM followed by the bias + ReLU kernel: 588 vs
-  471 ms per 200 steps in the run above. `CublasLtLinear` asks
-  `cublasLtMatmulAlgoGetHeuristic` for one algorithm
-  (`cublaslt_linear.cpp`, requested count 1) and never times it;
-  `cudnn_attention.cpp` already times its candidate plans on first use and is
-  the pattern to follow.
-
-  Profile (`logging.profile_backend_ops`, 200 steps after 50 skipped; fp32,
-  ReLU; the six layers' FFN ops only, attention projections subtracted by
-  call count; config `perf_ffn/prof/*.yaml`):
-  - Forward: cuBLASLt `linear_forward` (RELU_BIAS for W1, BIAS for W2) takes
-    587.6 ms, against 470.5 ms for the old cuBLAS GEMMs (407.0) plus
-    `add_bias_relu_rowwise_inplace` (52.7) and `add_bias_rowwise` (10.8):
-    +117 ms, about +0.59 ms per step.
-  - Backward: `linear_backward_params_accumulate` (BGRADA, dW and db in one
-    GEMM) takes 395.6 ms, against 484.0 ms for the old
-    `gemm_ranked_reduce_lhs_t_accumulate` (379.6) plus `row_sum` (104.4):
-    −88 ms, about −0.44 ms per step.
-  - The input-gradient GEMMs and `relu_backward_inplace` are unchanged.
-  Net about +0.15 ms per step in the profiled run (+0.22 ms untimed). In
-  bf16 the forward epilogues have no algorithm and fall back to GEMM +
-  kernel (Phase 4 follow-up below), so bf16 keeps the forward and gains the
-  BGRADA backward, which is why it got faster.
-
-  Options:
-  - Time the heuristic's top-k algorithms once per shape (and epilogue,
-    dtype, aux alignment: the existing plan key) when the plan is first
-    built, and cache the fastest.
-  - Fall back to GEMM + kernel for the fp32 ReLU forward when that is
-    faster, keeping the BGRADA backward.
-  Only m=1536/384, n=1024, k=384/1536 were measured; check other shapes
-  before choosing.
-
-## Phase 4 follow-up: BF16 forward epilogue (2026-11-09)
-
-- cuBLASLt (CUDA 12.2) has no algorithm for BF16 D with an F32 bias
-  (`CUBLASLT_EPILOGUE_BIAS` / `RELU_BIAS`, status NOT_SUPPORTED), so
-  `linear_forward` in `_bf16act` falls back to GEMM + bias kernel. Options:
-  a BF16 compute copy of the biases (layout change, bias rounded once to
-  BF16), or a newer cuBLASLt. Worth ~1.9 ms per 3 optimizer steps of the
-  bench profile (add_bias_rowwise + add_bias_relu_rowwise_inplace).
-
 ## Row-warp LayerNorm follow-ups (2026-11-17)
 
-- **`layernorm_param_grads_*`.** Unchanged at about 5.2 µs per call (bf16
-  max_fused, 1024 rows x 256), now the largest LayerNorm kernel: it runs on
+- **`layernorm_param_grads_*`.** Unchanged at about 5.2 µs per call (bf16,
+  1024 rows x 256), now the largest LayerNorm kernel: it runs on
   `cols / 32` blocks (8 at d_model 256). Split the rows over more blocks with
   a fixed-order second pass to keep it bitwise reproducible.
 - **Backward register pressure.** `layernorm_backward_rowwarp_*` hold 2 x 32
@@ -196,8 +94,6 @@ open: training and validation logits (deliberately not changed).
   `evidence/run_171617_results.json` (fresh clone, a265035); it replaced
   `run_180749` (2026-11-23), not `run_003316`. PyTorch rows moved at most
   0.5%.
-- **LitniceLM first-call cost.** About 300 ms per process in bf16 `max_fused`,
-  mostly cuDNN graph building; plan timing adds ~112 ms of it.
 - ~~**`train_infer_e2e` is intermittent under `ctest -j4`.**~~ Closed
   2026-12-03, no change: no shared path (2026-11-26 audit: every file under
   its own tmp dir); the failures were the bf16 resume tolerance on
@@ -206,14 +102,9 @@ open: training and validation logits (deliberately not changed).
 - ~~**Benchmark not reproducible from a fresh clone.**~~ Done 2026-12-03:
   corpus script `tools/vs_bench/corpus/doyle.py` (Gutenberg sources, cleanup,
   SHA-256 check), base config in `conf/bench/`, pinned
-  `tools/vs_bench/requirements.lock`, cuDNN in TRY_CUDA.md; proved by a
+  `tools/vs_bench/requirements.lock`; proved by a
   fresh clone + fresh work root run (`run_171617`). The tokenized dataset is
   byte-identical; the parity checkpoint is retrained (not bitwise).
-- **Inference re-selects cuDNN plans for every new length.** Done (Wave A
-  step 1, 2026-11-26): inference builds only the heuristic's first plan,
-  untimed, and decodes through a KV cache. Still built once per new prompt
-  length: one SDPA graph (prefill), and past the context every step
-  re-prefills (no rolling cache yet).
 - ~~**CPU `copy` handles strided views only at rank 2.**~~ Done 2026-11-26:
   any rank and dtype, via `view_geometry`; backend_ops strided rank-3/4 cases.
 - ~~**CUDA `copy` assumes evenly spaced rows.**~~ Done 2026-11-29: one

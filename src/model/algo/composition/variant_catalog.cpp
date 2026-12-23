@@ -25,6 +25,9 @@ std::string render_variant_catalog() {
   for (const std::string &name : ModelAlgoConfig::projection_names()) {
     out << "projections " << name << "\n";
   }
+  for (const std::string &name : ModelAlgoConfig::projection_names()) {
+    out << "ffn_linear " << name << "\n";
+  }
   for (const std::string &name : ModelAlgoConfig::output_head_names()) {
     out << "output_head " << name << "\n";
   }
@@ -33,14 +36,18 @@ std::string render_variant_catalog() {
       << "slot attention.core unfused\n"
       << "slot attention.core fused_inplace\n"
       << "slot attention.core cudnn_flash\n"
+      << "slot attention.core flash_f32\n"
       << "slot attention.output_projection gemm\n"
-      << "slot attention.output_projection fused_linear\n";
+      << "slot attention.output_projection fused_linear\n"
+      << "slot ffn.linear gemm\n"
+      << "slot ffn.linear fused_linear\n";
   for (const std::string &name : LayerComposition::preset_names()) {
     const LayerComposition composition = LayerComposition::preset(name);
     const std::string &attention =
         ModelAlgoConfig::attention_name(ModelAlgoConfig::attention_of(composition.core));
     out << "preset " << name << " attention=" << attention
         << " projections=" << ModelAlgoConfig::projection_name(composition.projections)
+        << " ffn_linear=" << ModelAlgoConfig::projection_name(composition.ffn_linear)
         << " output_head="
         << ModelAlgoConfig::output_head_name(composition.output_head);
     const std::string precision = ModelAlgoConfig::attention_precision(attention);

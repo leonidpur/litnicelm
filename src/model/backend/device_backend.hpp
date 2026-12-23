@@ -17,6 +17,14 @@
 
 class IBackendObserver;
 
+// What a backend is made of: backend.library and the overlays of
+// backend.overlays, for the load log, inspect and setup-check messages.
+struct BackendComposition {
+  std::string base = "the built-in CPU backend";
+  std::vector<std::string> overlays;  // in list order
+  std::vector<std::string> lines;     // per overlay: the bits and entries it adds
+};
+
 class DeviceBackend {
 public:
   static std::unique_ptr<DeviceBackend> create_instance(
@@ -28,7 +36,7 @@ public:
   virtual void *alloc(uint64_t bytes, uint32_t alignment) = 0;
   virtual void free(void *ptr) = 0;
   virtual DeviceMemoryInfo memory_info() const = 0;
-  // The kPrecisionVariant* bits of the kernel variants this backend has.
+  // The LITNICE_BACKEND_PRECISION_* bits of the kernel variants this backend has.
   virtual uint32_t precision_variants() const = 0;
   virtual void copy_host2device(void *dst, const void *src, uint64_t bytes) = 0;
   virtual void copy_device2host(void *dst, const void *src, uint64_t bytes) = 0;
@@ -53,7 +61,7 @@ public:
                              TensorView &dx) = 0;
   virtual void relu_backward_inplace(const TensorView &preact,
                                      TensorView &dout_dx) = 0;
-  // GELU, tanh form (BackendApiV1 has the contracts); an empty pre skips
+  // GELU, tanh form (include/backend_plugin_api.h has the contracts); an empty pre skips
   // storing the pre-activation.
   virtual void add_bias_gelu_rowwise(const TensorView &x,
                                      const TensorView &bias_1xC,
@@ -108,6 +116,10 @@ public:
                                      TensorView &dx) = 0;
   virtual void scaled_causal_softmax_rows(const TensorView &scores,
                                           float scale, TensorView &out) = 0;
+  // Whether train may run on this backend: the in-process backends always;
+  // a backend library when it sets LITNICE_BACKEND_CAP_TRAINING.
+  virtual bool supports_training() const { return true; }
+  virtual BackendComposition composition() const { return BackendComposition{}; }
   virtual bool supports_exec_context_iteration() const = 0;
   virtual void start_exec_context_iteration() = 0;
   virtual void finish_exec_context_iteration() = 0;
@@ -135,8 +147,8 @@ public:
   virtual void rotary_embedding_inplace(TensorView &x, int64_t n_heads,
                                         float base, bool inverse,
                                         int64_t first_position) = 0;
-  // Optional fused ops (BackendApiV1 has their contracts): the
-  // kFusedOp* bits; by default none, and the ops throw.
+  // Optional fused ops (include/backend_plugin_api.h has their contracts): the
+  // LITNICE_BACKEND_FUSED_* bits; by default none, and the ops throw.
   virtual uint32_t fused_ops() const { return 0; }
   virtual void causal_attention_forward(const TensorView &qkv, int64_t n_heads,
                                         float scale, TensorView &out,
@@ -147,6 +159,14 @@ public:
                                          const TensorView &stats,
                                          int64_t n_heads, float scale,
                                          TensorView &dqkv);
+  // LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_F32: the same ops, every tensor F32.
+  virtual void causal_attention_f32_forward(const TensorView &qkv, int64_t n_heads,
+                                    float scale, TensorView &out,
+                                    TensorView &stats);
+  virtual void causal_attention_f32_backward(const TensorView &qkv, const TensorView &out,
+                                     const TensorView &dout,
+                                     const TensorView &stats, int64_t n_heads,
+                                     float scale, TensorView &dqkv);
   virtual void linear_forward(const TensorView &x, const TensorView &w,
                               const TensorView &bias, bool relu,
                               TensorView &out);
@@ -174,11 +194,17 @@ public:
   virtual bool is_file2device_read_supported() const = 0;
   virtual void read_file2device(const std::string &path, void *dst,
                                 uint64_t size, uint64_t file_offset) = 0;
+  // The generic test entry (LITNICE_BACKEND_CAP_TEST_ENTRY): test op `op`
+  // (LITNICE_BACKEND_TEST_OP_*) on tensors and scalars. Only test algos call
+  // it; no in-process backend has it.
+  virtual bool supports_test_entry() const { return false; }
+  virtual void test_entry(uint32_t op, const std::vector<const TensorView *> &tensors,
+                          const std::vector<float> &scalars);
   virtual void timing_mark_begin(uint32_t op_id) {
     host_backend_timer_.mark_begin(op_id);
   }
   virtual void timing_mark_end() { host_backend_timer_.mark_end(); }
-  virtual BackendTimingReport timing_report() {
+  virtual LitniceBackendTimingReport timing_report() {
     return host_backend_timer_.report();
   }
   virtual void timing_prepare(uint64_t max_marks) {

@@ -109,6 +109,9 @@ struct CheckpointConfig {
 
 struct BackendConfig {
   std::string library;
+  // Overlay libraries that add groups to the backend (backend.overlays;
+  // include/backend_plugin_api.h, "Overlays"). Empty: none.
+  std::vector<std::string> overlays;
 };
 
 struct TokenizerConfig {
@@ -181,18 +184,23 @@ struct MemoryConfig {
 };
 
 struct ModelAlgoRuntimeConfig {
-  // unfused, portable_fused or max_fused; empty: attention and projections
-  // below choose. (model_algo.ffn is deprecated and ignored: the FFN is
-  // chosen by model.activation.)
+  // unfused, portable_fused or max_fused; empty: attention, projections and
+  // ffn_linear below choose. (model_algo.ffn is deprecated and ignored: the
+  // FFN's activation is model.activation, its linear layers ffn_linear.)
   std::string preset;
   std::string attention = "unfused";
   std::string position_encoding = "learned";
   // The attention QKV and output projections: gemm or fused_linear.
   std::string projections = "gemm";
+  // The FFN's two linear layers: gemm or fused_linear.
+  std::string ffn_linear = "gemm";
   // The final norm and LM head: unfused.
   std::string output_head = "unfused";
   // Guard regions and saved-state checks around attention slices; slow.
   bool debug_guards = false;
+  // The layer residuals: "add"; "test_fused" for tests (the key is accepted
+  // only in builds with LITNICELM_TEST_ALGOS).
+  std::string residual = "add";
 };
 
 // Experiment-tracking plugins. Without `sinks`, the journal plugin is loaded

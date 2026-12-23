@@ -13,8 +13,10 @@ set(_sdk_utils_dir ${CMAKE_SOURCE_DIR}/src/litnicelm_utils/include/litnicelm_uti
 
 # Plain C, the whole ABI a plugin may rely on across public commits.
 set(LITNICELM_SDK_C_API_HEADERS
+    ${CMAKE_SOURCE_DIR}/include/backend_plugin_api.h
     ${CMAKE_SOURCE_DIR}/include/hooks_plugin_api.h
     ${CMAKE_SOURCE_DIR}/include/litnice_core_gateway.h
+    ${CMAKE_SOURCE_DIR}/include/litnice_types.h
     ${CMAKE_SOURCE_DIR}/include/tracking_plugin_api.h)
 set(LITNICELM_SDK_C_API_UTILS_HEADERS
     ${_sdk_utils_dir}/tensor_view_struct.h

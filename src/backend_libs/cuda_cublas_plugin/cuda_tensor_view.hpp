@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "../../model/backend/backend_plugin_api.hpp"
+#include <backend_plugin_api.h>
 #include "../../model/backend/device_backend.hpp"
 #include "cuda_checks.hpp"
 

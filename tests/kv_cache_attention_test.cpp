@@ -14,7 +14,7 @@
 // Usage: litnice_kv_cache_attention_test <backend plugin .so>
 
 #include "attention/attention_dims.hpp"
-#include "backend/backend_plugin_api.hpp"
+#include <backend_plugin_api.h>
 #include "backend/device_backend.hpp"
 #include "attention/kv_cache_attention.hpp"
 #include "attention/core/kv_cached_attention_core.hpp"
@@ -303,7 +303,7 @@ int main(int argc, char **argv) {
     Ops ops(*backend);
     std::cout << "KV-cache attention contract tests on " << argv[1] << "\n";
     const bool has_bf16 =
-        (backend->precision_variants() & kPrecisionVariantBf16Act) != 0;
+        (backend->precision_variants() & LITNICE_BACKEND_PRECISION_BF16ACT) != 0;
     const std::vector<Case> cases{
         {13, 12, 3, 5, 16}, {40, 32, 4, 1, 40}, {33, 64, 8, 32, 64}};
     for (size_t i = 0; i < cases.size(); ++i) {

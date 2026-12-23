@@ -261,6 +261,16 @@ std::string generate_text(InferRuntime &rt, const std::string &prompt) {
   return rt.tokenizer->decode(ids);
 }
 
+// The backend block of inspect, when backend.overlays added to the backend:
+// the base and what each overlay adds (bits and entries). Empty otherwise.
+std::string backend_composition_block(const DeviceBackend &backend) {
+  const BackendComposition c = backend.composition();
+  if (c.overlays.empty()) return "";
+  std::string out = "backend: " + c.base + "\n";
+  for (const std::string &line : c.lines) out += "  " + line + "\n";
+  return out;
+}
+
 std::string inspect_distribution(InferRuntime &rt, const std::string &prompt) {
   constexpr size_t kTopK = 5;
 
@@ -378,7 +388,8 @@ int run_infer_mode(const Config &cfg, ProgramTerminal &terminal,
 int run_inspect_mode(const Config &cfg, ProgramTerminal &terminal) {
   InferRuntime rt(cfg);
   load_weights_or_throw(rt);
-  terminal.token_distribution(inspect_distribution(rt, rt.cfg.inference.prompt));
+  terminal.token_distribution(backend_composition_block(*rt.backend) +
+                              inspect_distribution(rt, rt.cfg.inference.prompt));
   return 0;
 }
 

@@ -30,7 +30,7 @@ recorded `training.init_from` start to `train init_from_new`.
   targets and runtime backend interface. This is an implementation claim, not
   a performance claim.
 - **Evidence:** `CMakeLists.txt`,
-  `src/model/backend/backend_plugin_api.hpp`, `src/model/`, and
+  `include/backend_plugin_api.h`, `src/model/`, and
   `src/backend_libs/`.
 - **Reproduce:**
 
@@ -123,9 +123,10 @@ recorded `training.init_from` start to `train init_from_new`.
 - **Host power:** on AC, platform profile `balanced`, CPU governor
   `powersave`, EPP `balance_performance`; checked before the run and recorded
   for every measured process (no row flagged).
-- **Software:** Linux 6.14.0-37, NVIDIA driver 580.95.05. LitniceLM commit
-  a265035, Release build, CUDA 12.2 (nvcc), cuDNN 9.28.1, cudnn-frontend
-  1.17.0. PyTorch 2.15.0+cu132 (CUDA 13.2, cuDNN 9.26), Triton 3.9.0,
+- **Software:** Linux 6.14.0-37, NVIDIA driver 580.95.05. LitniceLM: Release
+  build, CUDA 12.2 (nvcc), of the tree recorded in the evidence (git 62abee3
+  with the 2026-12-24 changes; `git_dirty: true`, as the run preceded their
+  commit). PyTorch 2.15.0+cu132 (CUDA 13.2, cuDNN 9.26), Triton 3.9.0,
   Python 3.13.3.
 - **Workload:** 4 layers, 4 heads, d_model 256, d_ff 1024, RoPE, vocabulary
   512; batch 1 × 1024 tokens, 4 batches per optimizer step (4,096 tokens per
@@ -134,76 +135,64 @@ recorded `training.init_from` start to `train init_from_new`.
   variant. TF32 off in both engines. BF16 means BF16 activations with FP32
   parameters, optimizer state and GEMM accumulation, in both engines.
 - **Timing:** steady-state tokens/s, median of 3 processes. LitniceLM: the
-  `[SteadyState]` wall time of every batch after the first 5 optimizer steps
-  (the first step includes cuDNN graph build and plan selection). PyTorch:
-  wall time after 5 warm-up steps; compile time excluded. LitniceLM's figure
-  agrees within 0.4% with an independent epoch differential (1 vs 3 epochs,
-  process wall time) in every LitniceLM row.
+  `[SteadyState]` wall time of every batch after the first 5 optimizer steps.
+  PyTorch: wall time after 5 warm-up steps; compile time excluded.
+  LitniceLM's figure agrees within 0.5% with an independent epoch
+  differential (1 vs 3 epochs, process wall time) in every LitniceLM row.
 - **Loss read:** LitniceLM reads every batch's loss on the host (one GPU
   synchronization per batch). The best PyTorch rows, compiled and eager, read
   the loss only at the end of the run; reading it every batch costs eager
-  PyTorch 6% (FP32) and 4% (BF16) in this run.
+  PyTorch 5.5% (FP32) and 2.7% (BF16) in this run.
 - **Training equivalence:** every row's final training loss is within 0.02
-  of LitniceLM's (same repeat and precision). Observed: at most 0.0040;
-  LitniceLM 3.6205–3.6216, PyTorch 3.6170–3.6183 in both precisions.
-- **Evidence:** [`run_171617_results.json`](../evidence/run_171617_results.json)
-  (2026-12-03): spec, environment with versions, `git_commit` a265035 and
-  `git_dirty: false`, and every measured row. Measured from a fresh clone of
-  a265035 with a fresh work root, following COMPARISON.md "Reproduce" (the
-  TorchInductor cache in `/tmp` was not cleared; compile time is not part of
-  any figure). The per-process logs and PyTorch request files are kept
-  outside the repository with the raw benchmark data. Previous reference:
+  of LitniceLM's (same repeat and precision). Observed: at most 0.0043;
+  LitniceLM 3.6202–3.6217, PyTorch 3.6171–3.6181 in both precisions.
+- **Evidence:** [`run_005655_results.json`](../evidence/run_005655_results.json)
+  (2026-12-24): spec, environment with versions, `git_commit` 62abee3 and
+  `git_dirty: true` (the measured tree is 62abee3 plus the 2026-12-24
+  changes), and every measured row; the LitniceLM modes the build does not
+  run are listed as "not measured" in the run log. Every process at
+  1500 MHz, no host-state flag. The per-process logs and PyTorch request
+  files are kept outside the repository with the raw benchmark data.
+  Earlier runs: [`run_171617_results.json`](../evidence/run_171617_results.json)
+  (2026-12-03, a265035; its PyTorch rows within 0.7% of this run, except the
+  BF16 compiled `default` (+3.2% here) and `max-autotune-no-cudagraphs`
+  (−1.3%), neither of them a best mode) and
   [`run_180749_results.json`](../evidence/run_180749_results.json)
-  (2026-11-23, commit d01241e): every PyTorch row within 0.5% of this run,
-  the same ratios as C6–C8 to the stated precision; LitniceLM's `unfused`,
-  `fused_inplace` and `cudnn_flash` rows were 2–5% slower there (engine
-  changes since, not PyTorch).
+  (2026-11-23); their LitniceLM figures are superseded.
 - **Reproduce:** from a fresh clone, [COMPARISON.md](COMPARISON.md#reproduce)
-  (build with cuDNN, pinned Python environment, corpus script, tokenizer,
+  (build, pinned Python environment, corpus script, tokenizer,
   parity export, then `python -m vs_bench`). The run needs AC power, the
   `balanced` platform profile and passwordless sudo for
   `/usr/bin/nvidia-smi`, and checks all three before measuring.
 
-## C6: FP32 training throughput 1.04× best compiled PyTorch
+## C6: FP32 training throughput on par with best compiled PyTorch; 1.03× with multistream heads
 
-- **Claim:** In FP32, LitniceLM `preset:portable_fused` trains at 121,669
-  tokens/s: 1.04× the best compiled PyTorch mode (`max-autotune`, 117,136)
-  and 1.15× best eager PyTorch (loss read at end, 106,031).
+- **Restated (2026-12-24)** on `run_005655`; the figures before (121,669,
+  1.04×) are superseded.
+- **Claim:** In FP32, LitniceLM `fused_inplace` trains at 117,077 tokens/s:
+  on par with the best compiled PyTorch mode (`max-autotune`, 117,119;
+  1.00×) and 1.10× best eager PyTorch (loss read at end, 106,077). The
+  experimental `fused_inplace_multistream` trains at 120,099: 1.03× and
+  1.13×.
 - **Conditions:** The shared conditions above. Ranges over 3 processes:
-  LitniceLM 120,930–121,686; PyTorch `max-autotune` 117,110–117,173. The
-  ranges do not overlap.
+  `fused_inplace` 116,853–117,077, `fused_inplace_multistream`
+  119,880–120,099; PyTorch `max-autotune` 117,119–117,181. "On par" for
+  `fused_inplace`: every PyTorch process is 0.04–0.09% above its median, so
+  no lead is claimed; `fused_inplace_multistream`'s range does not overlap
+  PyTorch's.
 - **Standard:** PyTorch 2.15 on the same model, data and optimizer, eager
   (loss read every batch and at end) and `torch.compile` in every mode
   (`default`, `reduce-overhead`, `max-autotune`,
   `max-autotune-no-cudagraphs`); the best of each is taken.
 - **Evidence and reproduce:** shared conditions above.
 
-## C7: BF16 training throughput on par with best compiled PyTorch, 2.50× eager
+## C7: ~~BF16 training throughput on par with best compiled PyTorch, 2.50× eager~~
 
-- **Claim:** In BF16 mixed precision, LitniceLM `preset:max_fused` trains at
-  336,900 tokens/s: on par with the best compiled PyTorch mode
-  (`max-autotune`, 329,047; ratio 1.02×) and 2.50× best eager PyTorch
-  (loss read at end, 134,525).
-- **Conditions:** The shared conditions above. Ranges over 3 processes:
-  LitniceLM 336,635–337,166; PyTorch `max-autotune` 328,146–337,190,
-  `reduce-overhead` 328,154–328,604. "On par", not "faster": PyTorch's
-  `max-autotune` processes reach LitniceLM's range, so a 2% lead is not
-  established. In `run_180749` the best mode was `reduce-overhead`
-  (328,500) and the eager ratio 2.48×. The eager ratio holds for the
-  recorded host state: with
-  identical software, PyTorch's BF16 eager throughput was ~108k tokens/s
-  on one boot and ~133k on others (134,525 in this run).
-- **One-time cost (not in the throughput):** LitniceLM cuDNN plan selection,
-  0.24 s per process (building and timing every plan of the forward and
-  backward attention graphs). PyTorch compile time is likewise excluded.
-- **Standard:** As C6.
-- **Evidence and reproduce:** shared conditions above.
+- **Withdrawn** (2026-12-24).
 
 ## C8: Peak GPU memory per process
 
-- **Superseded by C24** for LitniceLM's figures (shared work buffers):
-  BF16 258 MiB (0.76×), FP32 350 MiB (0.98×), measured again in
-  `run_171617` with the same PyTorch figures (340 and 356 MiB). The
+- **Superseded by C24** for LitniceLM's figures (restated 2026-12-24). The
   figures below are `run_180749` (commit d01241e).
 - **Claim:** Peak GPU memory per process, CUDA context included: BF16,
   LitniceLM `max_fused` 292 MiB vs PyTorch best compiled 340 MiB (0.86×);
@@ -224,9 +213,12 @@ recorded `training.init_from` start to `train init_from_new`.
 
 ## C9: Model FLOPs utilization
 
-- **Claim:** At 1500 MHz, LitniceLM reaches 39.3% MFU in BF16 (`max_fused`)
-  and 28.4% in FP32 (`portable_fused`); PyTorch's best compiled mode reaches
-  38.4% and 27.3%.
+- **Restated (2026-12-24)** on `run_005655`; the figures before (39.3% BF16,
+  28.4% FP32) are superseded.
+- **Claim:** At 1500 MHz, LitniceLM reaches 27.3% MFU in FP32
+  (`fused_inplace`; 28.0% with `fused_inplace_multistream`) and 25.1% in
+  BF16 (`fused_inplace`; 26.0% with `fused_inplace_multistream`); PyTorch's
+  best compiled mode reaches 27.3% and 38.5%.
 - **Formula:** MFU = tokens/s × F / peak, with F the training FLOPs per token
   of the PaLM paper (Chowdhery et al. 2022, appendix B):
   F = 6N + 12·L·d·S, where N = 3,276,800 matmul weights
@@ -240,24 +232,27 @@ recorded `training.init_from` start to `train init_from_new`.
   82.6 TFLOPS FP32, over 128 SMs at 2520 MHz).
 - **Note, causal attention:** the PaLM formula counts attention FLOPs without
   the causal mask. Counting only the unmasked half, F = 6N + 6·L·d·S =
-  25,952,256, and MFU is 31.6% (BF16) and 22.8% (FP32) for LitniceLM, 30.9%
-  and 22.0% for PyTorch.
-- **Evidence and reproduce:** throughput from C6 and C7.
+  25,952,256, and MFU is 22.0% (FP32) and 20.2% (BF16) for LitniceLM
+  `fused_inplace`, 22.0% and 31.0% for PyTorch.
+- **Evidence and reproduce:** throughput from C6 and the shared conditions'
+  evidence (BF16 rows of `run_005655`).
 
 ## C10: Fusion ladder
 
-- **Claim:** Each fusion step raises LitniceLM throughput (steady-state
-  tokens/s):
+- **Restated (2026-12-24)** on `run_005655`. The figures before
+  (`run_171617`) are superseded; its `unfused` and `fused_inplace` rows did
+  not measure the projections-and-FFN path described here.
+- **Claim:** Each step raises LitniceLM throughput (steady-state tokens/s).
+  Projections and FFN are cuBLAS GEMMs with separate bias and activation
+  kernels in every row:
 
   | variant | adds | bf16 | fp32 |
   |---|---|---:|---:|
-  | `unfused` | per-head GEMMs; separate scale, mask and softmax | 190,660 | 108,651 |
-  | `fused_inplace` | one fused scaled causal softmax | 221,778 (+16.3%) | 119,030 (+9.6%) |
-  | `preset:portable_fused` | + cuBLASLt fused-linear projections and FFN | 227,858 (+2.7%) | 121,669 (+2.2%) |
-  | `preset:max_fused` | + cuDNN flash attention (BF16 only) | 336,900 (+47.9%) | — |
+  | `unfused` | per-head GEMMs; separate scale, mask and softmax | 185,778 | 107,062 |
+  | `fused_inplace` | one fused scaled causal softmax | 215,091 (+15.8%) | 117,077 (+9.4%) |
+  | `fused_inplace_multistream` | heads on multiple streams (experimental) | 223,282 (+3.8%) | 120,099 (+2.6%) |
 
-- **Conditions:** The shared conditions above. `cudnn_flash` alone (with
-  unfused projections and FFN) gives 323,776 in BF16.
+- **Conditions:** The shared conditions above.
 - **Evidence and reproduce:** shared conditions above.
 
 ## TinyStories demo model: shared conditions (C11-C15)
@@ -302,8 +297,7 @@ The repository's main branch now holds v2 (C19-C21).
   export are its own C++17 and CUDA code, not built on an ML framework
   (PyTorch, TensorFlow, JAX, ggml or similar).
 - **Conditions:** "From scratch" excludes frameworks, not libraries: it calls
-  NVIDIA's cuBLAS, cuBLASLt and cuDNN for GEMMs and fused attention, and
-  SentencePiece for tokenization. PyTorch is used only by the comparison and
+  NVIDIA's cuBLAS for GEMMs, and SentencePiece for tokenization. PyTorch is used only by the comparison and
   reference tools under `tools/`, never by the engine.
 - **Standard:** As C1: the build's declared dependencies and the source tree.
 - **Evidence:** `CMakeLists.txt` (`pkg_check_modules(SPM REQUIRED
@@ -410,6 +404,11 @@ The repository's main branch now holds v2 (C19-C21).
   `$V/card_snippet_check.txt`,
   `…/hub_roundtrip_20261125/greedy_hub_fp32.json`,
   `…/hub_roundtrip_20261125/card_snippet_hub_output.txt`.
+- **Re-verified (2026-12-24):** with the CUDA backend's GEMM projections
+  and FFN and `attention: fused_inplace` in place of `preset: portable_fused`
+  (same checkpoint and prompts), FP32 greedy text again matches PyTorch FP32 (3 of 3), and
+  LitniceLM's text is identical to the text recorded above. Evidence:
+  `/mnt/ext_ssd/litnicelm/verify_public_20261224/` (`README.md`, `run.sh`).
 - **Reproduce:**
 
   ```bash
@@ -673,6 +672,11 @@ These entries back the v2 model card on the main branch of
   on the exported weights; `cmp` of repeated sampled runs.
 - **Evidence:** `$T/greedy_parity_fp32.json`, `$T/greedy_parity_fp32.log`,
   `$K/samples/text_{1,2,3}_{a,b}.txt`.
+- **Re-verified (2026-12-24):** with the CUDA backend's GEMM projections
+  and FFN and `attention: fused_inplace` in place of `preset: portable_fused`
+  (same export and prompts), FP32 greedy text again matches PyTorch FP32 (3 of 3; smallest margin 0.00066), and
+  LitniceLM's text is identical to the text recorded above. Evidence:
+  `/mnt/ext_ssd/litnicelm/verify_public_20261224/` (`README.md`, `run.sh`).
 - **Reproduce:** the greedy commands in `$T/README.md`, and
 
   ```bash
@@ -705,13 +709,8 @@ These entries back the v2 model card on the main branch of
   - CUDA training itself is not run-to-run deterministic, at the baseline
     either.
 - **Conditions:** Source at the commit being described. Recorded 2026-12-01
-  on x86_64 with GCC 14.2.0 (Release), an RTX 4070 Laptop GPU and cuBLASLt
+  on x86_64 with GCC 14.2.0 (Release), an RTX 4070 Laptop GPU and cuBLAS
   12.2.5.6, with PyTorch 2.15.0+cpu.
-  - On that cuBLASLt, fp32 runs the GELU_AUX_BIAS, GELU_BIAS and DGELU
-    epilogues.
-  - bf16_mixed has no algorithm for GELU_AUX_BIAS or GELU_BIAS, because they
-    need a BF16 output with an F32 bias. Those calls run as a GEMM plus an
-    elementwise kernel. DGELU runs in cuBLASLt.
   - The ReLU golden values hold only on that platform; the test skips
     elsewhere.
 - **Verification basis:** ctest `gelu_ffn_torch` (the PyTorch comparison),
@@ -730,10 +729,14 @@ These entries back the v2 model card on the main branch of
   - `fwd_base1/`: baseline forward records.
   - `gelu_run1/`: GELU training on every backend and preset.
   - `mem/`: the temp-arena measurement.
-  - `paths/`: op counts and cuBLASLt plan logs per precision.
-- **Reproduce:**
+  - `paths/`: op counts and plan logs per precision.
+- **Reproduce (historical, at commit 62abee3):** the figures belong to the
+  source of that commit, not to later trees. Re-run there on 2026-12-24 with
+  the same figures (GELU 2.20e-6, 6.04e-7, 4.14e-6, 6.49e-3; evidence
+  `/mnt/ext_ssd/litnicelm/verify_public_20261224/c22_c23_at_62abee3/`).
 
   ```bash
+  git checkout 62abee3
   cmake -S . -B build -DLITNICELM_TORCH_PYTHON=<python with numpy and torch>
   cmake --build build -j
   ctest --test-dir build -R 'gelu_ffn|backend_ops|relu_regression' --output-on-failure
@@ -743,8 +746,7 @@ These entries back the v2 model card on the main branch of
 
 - **Claim:** Every model uses the same FFN, `FeedForward`,
   `out = act(x W1 + b1) W2 + b2` with `act` from `model.activation` (relu or
-  gelu_tanh), built only from the backend's linear ops (cuBLASLt epilogues on
-  CUDA where it has an algorithm, GEMM plus elementwise kernels otherwise).
+  gelu_tanh), built only from the backend's linear ops.
   `model_algo.ffn` still parses but is ignored.
   - For a GPT-2-shaped FFN (d_model 768, d_ff 3072, 2 x 64 tokens), one
     training forward and backward matches the same FFN in PyTorch float64
@@ -770,7 +772,7 @@ These entries back the v2 model card on the main branch of
     `ffn.a` and `ffn.dh` (and `ffn.a` at inference). Inference keeps only
     `ffn.h`.
 - **Conditions:** Source at the commit being described. Recorded 2026-12-02
-  on x86_64 with GCC 14.2.0 (Release), an RTX 4070 Laptop GPU and cuBLASLt
+  on x86_64 with GCC 14.2.0 (Release), an RTX 4070 Laptop GPU and cuBLAS
   12.2.5.6, with PyTorch 2.15.0+cpu.
 - **Verification basis:** ctest `gelu_ffn_torch` (PyTorch, ReLU and GELU),
   `gelu_ffn_*` (fused against forced fallback per activation and precision,
@@ -790,9 +792,13 @@ These entries back the v2 model card on the main branch of
   - `s7_relu/`, `s7_gelu/`: harness without `ffn.aT` / `ffn.xT`.
   - `mem_before/`, `mem_final/`: the temp-arena measurement.
   - `s5_torch.txt`: the PyTorch comparison.
-- **Reproduce:**
+- **Reproduce (historical, at commit 62abee3):** the figures belong to the
+  source of that commit, not to later trees. Re-run there on 2026-12-24 with
+  the same figures (ReLU 1.69e-6, 4.92e-7, 6.85e-7, 5.41e-3; GELU as C22; evidence
+  `/mnt/ext_ssd/litnicelm/verify_public_20261224/c22_c23_at_62abee3/`).
 
   ```bash
+  git checkout 62abee3
   cmake -S . -B build -DLITNICELM_TORCH_PYTHON=<python with numpy and torch>
   cmake --build build -j
   ctest --test-dir build -R 'gelu_ffn|relu_regression' --output-on-failure
@@ -805,10 +811,13 @@ These entries back the v2 model card on the main branch of
   `dln1`, `dx_ln1`, `ffn.da` and the attention slices with
   `SliceLifetime::Op`) are laid out once and shared by all layers;
   `bw.d_prev` alternates between two buffers; the unused `bw.XnT` is gone.
-  Results are unchanged, and peak GPU memory per process (CUDA context
-  included) is now BF16 `max_fused` 258 MiB vs PyTorch best compiled
-  340 MiB (0.76×), FP32 `portable_fused` 350 MiB vs 356 MiB (0.98×).
-  - Managed arenas, before → after this change: BF16 `max_fused`
+  Results are unchanged.
+  - **Peak GPU memory per process** (CUDA context included; restated
+    2026-12-24 on `run_005655`, the figures before are superseded): BF16
+    `fused_inplace` 286 MiB vs PyTorch best compiled 340 MiB (0.84×), FP32
+    `fused_inplace` 346 MiB vs 356 MiB (0.97×). Managed arenas: 132.5 MiB
+    (BF16) and 200.3 MiB (FP32).
+  - At the change (2026-12-02), managed arenas before → after: BF16 `max_fused`
     118.6 → 94.6 MiB (−24.0), FP32 `portable_fused` 284.3 → 200.3 MiB
     (−84.0), exactly the sizes of the removed per-layer copies. With the FFN
     consolidation (C23) the arenas fell from C8's 128.6 and 304.3 MiB.
@@ -825,18 +834,18 @@ These entries back the v2 model card on the main branch of
     as distributions over 10 runs per build and config: per-run mean losses
     overlap, Mann-Whitney p 0.05–1.0 over 8 comparisons. Training with
     `model_algo.debug_guards` passes (4 attention configs).
-- **Conditions:** Memory as C8 (shared conditions, median of 5 processes in
-  the gate runs) with the PyTorch figures of `run_180749`, unchanged in
-  `run_171617` (2026-12-03, commit a265035), which also measured LitniceLM
-  at 258 and 350 MiB. Source as
+- **Conditions:** Peak memory: the shared conditions (C6–C10), median of 3
+  processes in `run_005655`, both engines in the same run. The change
+  itself was measured in the gate runs (median of 5 processes). Source as
   committed; the measured branch build (`run_203530`) differs from it only by
   the deletion of an unused function and a formatting revert. The CPU
   byte-identity and ctest were rerun on the committed source. Recorded
   2026-12-02 on x86_64 with GCC 14.2.0 (Release), an RTX 4070 Laptop GPU,
-  cuBLASLt 12.2.5.6, cuDNN 9.28.1.
+  cuBLAS 12.2.5.6.
 - **Standard:** As C8 for memory; byte comparison for CPU; for CUDA bf16
   training, a two-sided Mann-Whitney U test on per-run mean losses.
-- **Evidence:** [`run_203530_gate_results.json`](../evidence/run_203530_gate_results.json)
+- **Evidence:** [`run_005655_results.json`](../evidence/run_005655_results.json)
+  (peak memory, both engines), [`run_203530_gate_results.json`](../evidence/run_203530_gate_results.json)
   (this change), [`run_215458_gate_results.json`](../evidence/run_215458_gate_results.json)
   (commit 67af95d, same day), [`run_180749_results.json`](../evidence/run_180749_results.json)
   and [`run_171617_results.json`](../evidence/run_171617_results.json) (PyTorch). Comparison harness and logs on the external SSD under
@@ -1131,6 +1140,11 @@ These entries back [REASONING_WORLD.md](REASONING_WORLD.md).
   (`greedy_parity_fp32.json`, `.log`, `prompt_{1,2}.{txt,bin}`),
   `/mnt/ext_ssd/litnicelm/reasoning/hf_verify_export_20261210.txt`,
   `/mnt/ext_ssd/litnicelm/reasoning/hf_card_20261210/upload_files_sha256.txt`.
+- **Re-verified (2026-12-24):** with the CUDA backend's GEMM projections
+  and FFN and `attention: fused_inplace` in place of `preset: portable_fused`
+  (same export and prompts), FP32 greedy text again matches PyTorch FP32 (2 of 2; smallest margin 0.00012), and
+  LitniceLM's text is identical to the text recorded above. Evidence:
+  `/mnt/ext_ssd/litnicelm/verify_public_20261224/` (`README.md`, `run.sh`).
 - **Reproduce:**
 
   ```bash

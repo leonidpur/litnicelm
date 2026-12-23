@@ -87,7 +87,7 @@ class LitniceLMSettings:
     profile_skip_batches: int = 8
     profile_optimizer_steps: int = 3
     # Optimizer steps excluded from the [SteadyState] timing, like PyTorch's
-    # benchmark_warmup_steps; the first covers cuDNN plan selection.
+    # benchmark_warmup_steps; the first covers one-time setup.
     steady_state_warmup_steps: int = 5
 
 

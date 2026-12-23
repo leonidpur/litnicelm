@@ -71,10 +71,10 @@ void SelfAttentionFusedInplaceMultistream::forward(const TensorView &x,
                   "SelfAttentionFusedInplaceMultistream",
                   "attends within the call only (no KV cache): first_position "
                   "must be 0");
-  if (!ops_.supports_exec_context_iteration()) {
-    throw std::runtime_error(
-        "SelfAttentionFusedInplaceMultistream: backend does not support exec context iteration");
-  }
+  // Checked at setup (ModelAlgoFactory); still true here.
+  checker().check(CheckKind::Contract, ops_.supports_exec_context_iteration(),
+                  "SelfAttentionFusedInplaceMultistream",
+                  "backend has no exec context (checked at setup)");
 
   const int64_t model_dim = static_cast<int64_t>(cfg_.model.d_model);
   const TensorContracts::BatchSeqDims dims =
@@ -142,10 +142,10 @@ void SelfAttentionFusedInplaceMultistream::forward(const TensorView &x,
 void SelfAttentionFusedInplaceMultistream::backward(const TensorView &dout,
                                                     TensorView &dx) {
   observer_->on_attention_start(idx_);
-  if (!ops_.supports_exec_context_iteration()) {
-    throw std::runtime_error(
-        "SelfAttentionFusedInplaceMultistream: backend does not support exec context iteration");
-  }
+  // Checked at setup (ModelAlgoFactory); still true here.
+  checker().check(CheckKind::Contract, ops_.supports_exec_context_iteration(),
+                  "SelfAttentionFusedInplaceMultistream",
+                  "backend has no exec context (checked at setup)");
   checker().check_same_shape(dout, cache_x_,
                              "SelfAttentionFusedInplaceMultistream dout");
   checker().check_same_shape(dx, cache_x_,

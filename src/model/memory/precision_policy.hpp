@@ -32,7 +32,7 @@ enum class ItemType : uint8_t {
 class PrecisionPolicy {
 public:
   // Checks the preset against backend_variants (the backend's
-  // kPrecisionVariant* bits) and fails with a Capability error if the
+  // LITNICE_BACKEND_PRECISION_* bits) and fails with a Capability error if the
   // backend cannot run it.
   static PrecisionPolicy create(const Config &cfg, uint32_t backend_variants);
 

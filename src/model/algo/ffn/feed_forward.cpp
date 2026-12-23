@@ -10,7 +10,8 @@
 
 FeedForward::FeedForward(int layer_index, const Config &cfg,
                          TensorStore &tensor_store, const FfnParams &params,
-                         const Ops &ops, ModelRole role, Epilogue activation)
+                         const Ops &ops, ModelRole role, Epilogue activation,
+                         LinearImpl linear)
     : idx_(layer_index),
       cfg_(cfg),
       tensorStore_(tensor_store),
@@ -18,6 +19,7 @@ FeedForward::FeedForward(int layer_index, const Config &cfg,
       ops_(ops),
       role_(role),
       activation_(activation),
+      linear_(linear),
       keep_pre_(activation == Epilogue::GeluTanh) {
   checker().check(CheckKind::Contract,
                   activation_ == Epilogue::Relu ||
@@ -41,13 +43,13 @@ void FeedForward::forward(const TensorView &x, TensorView &out) {
 
   if (keep_pre_ && training) {
     ops_.linear_forward_act_aux(x, params_.w1.compute_weight, params_.w1.bias,
-                                activation_, a, /*aux=*/h);
+                                activation_, a, /*aux=*/h, linear_);
   } else {
     ops_.linear_forward(x, params_.w1.compute_weight, params_.w1.bias,
-                        activation_, a);
+                        activation_, a, linear_);
   }
   ops_.linear_forward(a, params_.w2.compute_weight, params_.w2.bias,
-                      Epilogue::None, out);
+                      Epilogue::None, out, linear_);
 
   cache_x_ = x;
   cache_h_ = h;
@@ -65,17 +67,17 @@ void FeedForward::backward(const TensorView &dout, TensorView &dx) {
   const int64_t seq_len = cache_x_.dim(1);
 
   ops_.linear_backward_params_accumulate(cache_a_, dout, params_.w2.dweight,
-                                         params_.w2.dbias);
+                                         params_.w2.dbias, linear_);
   diagnose(&TrainingDiagnosticsController::bk_ffn_dW2, params_.w2.dweight);
   diagnose(&TrainingDiagnosticsController::bk_ffn_db2, params_.w2.dbias);
 
   TensorView dh = tensorStore_.temp_ffn_da(idx_, batch_size, seq_len);
   ops_.linear_backward_input_act(dout, params_.w2.compute_weight,
-                                 keep_pre_ ? cache_h_ : cache_a_, activation_, dh);
+                                 keep_pre_ ? cache_h_ : cache_a_, activation_, dh, linear_);
   diagnose(&TrainingDiagnosticsController::bk_ffn_dh, dh);
 
   ops_.linear_backward_params_accumulate(cache_x_, dh, params_.w1.dweight,
-                                         params_.w1.dbias);
+                                         params_.w1.dbias, linear_);
   diagnose(&TrainingDiagnosticsController::bk_ffn_dW1, params_.w1.dweight);
   diagnose(&TrainingDiagnosticsController::bk_ffn_db1, params_.w1.dbias);
 

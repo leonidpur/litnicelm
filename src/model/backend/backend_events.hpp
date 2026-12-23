@@ -19,4 +19,16 @@ inline constexpr EventDef kBackendLoaded{
     "[DeviceBackend] Loaded backend library:",
     kAnsiGreen};
 
+// backend_overlays.cpp
+inline constexpr EventDef kBackendOverlayLoaded{
+    "backend.overlay_loaded",
+    EventType::Info,
+    "[DeviceBackend] Loaded backend overlay:",
+    kAnsiGreen};
+inline constexpr EventDef kBackendComposition{
+    "backend.composition",
+    EventType::Info,
+    "[DeviceBackend] Backend composition:",
+    kAnsiGreen};
+
 } // namespace backend_events

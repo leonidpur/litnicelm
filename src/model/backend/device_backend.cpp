@@ -3,7 +3,9 @@
 // https://github.com/leonidpur/litnicelm
 
 #include "device_backend.hpp"
-#include "backend_plugin_api.hpp"
+#include "backend_entries.hpp"
+#include "backend_overlays.hpp"
+#include <backend_plugin_api.h>
 #include "backend_events.hpp"
 #include "backend_observer.hpp"
 #include "observed_backend.hpp"
@@ -14,6 +16,8 @@
 #include <litnicelm_utils/view_geometry.hpp>
 
 #include <cerrno>
+#include <algorithm>
+#include <cstddef>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -25,6 +29,14 @@
 #include <memory>
 #include <stdexcept>
 #include <vector>
+
+// The C ABIs' device and dtype values (include/litnice_types.h) are the
+// program's own enums.
+static_assert(LITNICE_DEVICE_CPU == static_cast<uint32_t>(Device::CPU), "device id");
+static_assert(LITNICE_DEVICE_GPU == static_cast<uint32_t>(Device::GPU), "device id");
+static_assert(LITNICE_DTYPE_F32 == static_cast<uint32_t>(DType::F32), "dtype id");
+static_assert(LITNICE_DTYPE_I32 == static_cast<uint32_t>(DType::I32), "dtype id");
+static_assert(LITNICE_DTYPE_BF16 == static_cast<uint32_t>(DType::BF16), "dtype id");
 
 namespace {
 bool is_power_of_two(uint32_t x) { return x != 0 && (x & (x - 1)) == 0; }
@@ -112,58 +124,42 @@ struct CpuMemOperations {
 };
 
 
+// A backend library (backend.library) through the C backend ABI
+// (include/backend_plugin_api.h). The table is checked once after create;
+// every call's nonzero return becomes a std::runtime_error carrying the
+// backend's last_error text.
+// The slot of an entry in BackendOverlays::Owners.
+#define LITNICE_SLOT(name) BackendOverlays::slot_of(offsetof(LitniceBackendApiV1, name))
+
 class DynamicLibraryBackend final : public DeviceBackend {
 public:
-  explicit DynamicLibraryBackend(const std::string &library_path) {
+  // overlays: backend.overlays, composed after the base is checked alone.
+  DynamicLibraryBackend(const std::string &library_path,
+                        const std::vector<std::string> &overlays)
+      : library_(library_path) {
     library_handle_ = dlopen(library_path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (library_handle_ == nullptr) {
       throw std::runtime_error("DynamicLibraryBackend: failed to load " +
                                library_path + ": " + dlerror());
     }
     logger().log(backend_events::kBackendLoaded, library_path);
-
-    auto *get_api = reinterpret_cast<BackendGetApiFn>(
-        dlsym(library_handle_, "litnice_backend_get_api"));
-    if (get_api == nullptr) {
-      const std::string err = dlerror() != nullptr ? dlerror() : "missing symbol";
+    try {
+      load_table();
+      create_instance();
+      read_capabilities();
+      check_table();
+      if (!overlays.empty()) compose_overlays(overlays);
+    } catch (...) {
+      if (instance_ != nullptr) api_->destroy(instance_);
+      instance_ = nullptr;
       dlclose(library_handle_);
       library_handle_ = nullptr;
-      throw std::runtime_error("DynamicLibraryBackend: failed to resolve backend API: " +
-                               err);
-    }
-
-    api_ = get_api();
-    if (api_ == nullptr || api_->abi_version != kBackendApiVersion) {
-      dlclose(library_handle_);
-      library_handle_ = nullptr;
-      throw std::runtime_error("DynamicLibraryBackend: backend ABI mismatch");
-    }
-    std::string first_error;
-    for (Device candidate : {Device::GPU, Device::CPU}) {
-      try {
-        instance_ = api_->create(static_cast<uint32_t>(candidate));
-        if (instance_ != nullptr) {
-          device_ = static_cast<Device>(api_->device(instance_));
-          break;
-        }
-      } catch (const std::exception &e) {
-        if (first_error.empty()) {
-          first_error = e.what();
-        }
-      }
-    }
-    if (instance_ == nullptr) {
-      dlclose(library_handle_);
-      library_handle_ = nullptr;
-      std::string msg = "DynamicLibraryBackend: backend create failed";
-      if (!first_error.empty()) {
-        msg += ": " + first_error;
-      }
-      throw std::runtime_error(msg);
+      throw;
     }
   }
 
   ~DynamicLibraryBackend() override {
+    overlays_.reset();  // overlays go before the base they use
     if (api_ != nullptr && instance_ != nullptr) {
       api_->destroy(instance_);
     }
@@ -173,443 +169,674 @@ public:
   }
 
   void *alloc(uint64_t bytes, uint32_t alignment) override {
-    return api_->alloc(instance_, bytes, alignment);
+    void *ptr = nullptr;
+    check(api_->alloc(instance_, bytes, alignment, &ptr), "alloc");
+    return ptr;
   }
 
   Device device() const override { return device_; }
 
-  void free(void *ptr) override { api_->free(instance_, ptr); }
+  void free(void *ptr) override { check(api_->free(instance_, ptr), "free"); }
 
   DeviceMemoryInfo memory_info() const override {
-    if (api_->memory_info == nullptr) {
-      return {};
-    }
-    const BackendMemoryInfo info = api_->memory_info(instance_);
+    LitniceBackendMemoryInfo info{};
+    check(api_->memory_info(instance_, &info), "memory_info");
     return DeviceMemoryInfo{info.available != 0u, info.free_bytes,
                             info.total_bytes};
   }
 
-  uint32_t precision_variants() const override {
-    return api_->precision_variants(instance_);
-  }
+  uint32_t precision_variants() const override { return precision_variants_; }
 
   void copy_host2device(void *dst, const void *src, uint64_t bytes) override {
-    api_->copy_host2device(instance_, dst, src, bytes);
+    check(api_->copy_host2device(instance_, dst, src, bytes), "copy_host2device");
   }
 
   void copy_device2host(void *dst, const void *src, uint64_t bytes) override {
-    api_->copy_device2host(instance_, dst, src, bytes);
+    check(api_->copy_device2host(instance_, dst, src, bytes), "copy_device2host");
   }
 
   void copy(const TensorView &src, TensorView &dst) override {
-    api_->copy(instance_, &src, &dst);
+    check(api_->copy(instance_, &src, &dst), "copy");
   }
 
   void cast(const TensorView &src, TensorView &dst) override {
-    api_->cast(instance_, &src, &dst);
+    check(api_->cast(instance_, &src, &dst), "cast");
   }
 
   void fill(TensorView &t, float v) override {
-    api_->fill(instance_, &t, v);
+    check(api_->fill(instance_, &t, v), "fill");
   }
 
   void add(const TensorView &a, const TensorView &b, TensorView &out) override {
-    api_->add(instance_, &a, &b, &out);
+    check(api_->add(instance_, &a, &b, &out), "add");
   }
 
   void add_inplace(TensorView &a, const TensorView &b) override {
-    api_->add_inplace(instance_, &a, &b);
+    check(api_->add_inplace(at(LITNICE_SLOT(add_inplace)), &a, &b), "add_inplace");
   }
 
   void add_bias_rowwise(const TensorView &x, const TensorView &bias_1xC,
                         TensorView &out) override {
-    api_->add_bias_rowwise(instance_, &x, &bias_1xC, &out);
+    check(api_->add_bias_rowwise(instance_, &x, &bias_1xC, &out), "add_bias_rowwise");
   }
 
   void add_bias_relu_rowwise(const TensorView &x, const TensorView &bias_1xC,
                              TensorView &out) override {
-    api_->add_bias_relu_rowwise(instance_, &x, &bias_1xC, &out);
+    check(api_->add_bias_relu_rowwise(at(LITNICE_SLOT(add_bias_relu_rowwise)), &x, &bias_1xC, &out),
+          "add_bias_relu_rowwise");
   }
 
   void add_bias_relu_rowwise_inplace(TensorView &x,
                                      const TensorView &bias_1xC) override {
-    api_->add_bias_relu_rowwise_inplace(instance_, &x, &bias_1xC);
+    check(api_->add_bias_relu_rowwise_inplace(instance_, &x, &bias_1xC),
+          "add_bias_relu_rowwise_inplace");
   }
 
   void mul_scalar(const TensorView &x, float s, TensorView &out) override {
-    api_->mul_scalar(instance_, &x, s, &out);
+    check(api_->mul_scalar(instance_, &x, s, &out), "mul_scalar");
   }
 
   float sum_squares_f32(const TensorView &x) override {
-    return api_->sum_squares_f32(instance_, &x);
+    float value = 0.0f;
+    check(api_->sum_squares_f32(at(LITNICE_SLOT(sum_squares_f32)), &x, &value), "sum_squares_f32");
+    return value;
   }
 
   void relu(const TensorView &x, TensorView &out) override {
-    api_->relu(instance_, &x, &out);
+    check(api_->relu(at(LITNICE_SLOT(relu)), &x, &out), "relu");
   }
 
   void relu_backward(const TensorView &preact, const TensorView &dout,
                      TensorView &dx) override {
-    api_->relu_backward(instance_, &preact, &dout, &dx);
+    check(api_->relu_backward(at(LITNICE_SLOT(relu_backward)), &preact, &dout, &dx), "relu_backward");
   }
 
   void relu_backward_inplace(const TensorView &preact,
                              TensorView &dout_dx) override {
-    api_->relu_backward_inplace(instance_, &preact, &dout_dx);
+    check(api_->relu_backward_inplace(at(LITNICE_SLOT(relu_backward_inplace)), &preact, &dout_dx),
+          "relu_backward_inplace");
   }
 
   void add_bias_gelu_rowwise(const TensorView &x, const TensorView &bias_1xC,
                              TensorView &pre, TensorView &out) override {
-    api_->add_bias_gelu_rowwise(instance_, &x, &bias_1xC, &pre, &out);
+    check(api_->add_bias_gelu_rowwise(instance_, &x, &bias_1xC, &pre, &out),
+          "add_bias_gelu_rowwise");
   }
 
   void gelu_backward(const TensorView &pre, const TensorView &dout,
                      TensorView &dx) override {
-    api_->gelu_backward(instance_, &pre, &dout, &dx);
+    check(api_->gelu_backward(at(LITNICE_SLOT(gelu_backward)), &pre, &dout, &dx), "gelu_backward");
   }
 
   void row_sum(const TensorView &x, TensorView &out_1xC) override {
-    api_->row_sum(instance_, &x, &out_1xC);
+    check(api_->row_sum(at(LITNICE_SLOT(row_sum)), &x, &out_1xC), "row_sum");
   }
 
   void gemm(const TensorView &a, const TensorView &b, TensorView &out) override {
-    api_->gemm(instance_, &a, &b, &out);
+    check(api_->gemm(at(LITNICE_SLOT(gemm)), &a, &b, &out), "gemm");
   }
 
   void gemm_ranked_matrix_rhs(const TensorView &a, const TensorView &b,
                               TensorView &out) override {
-    api_->gemm_ranked_matrix_rhs(instance_, &a, &b, &out);
+    check(api_->gemm_ranked_matrix_rhs(instance_, &a, &b, &out),
+          "gemm_ranked_matrix_rhs");
   }
 
   void gemm_ranked_matrix_rhs_t(const TensorView &a, const TensorView &b,
                                 TensorView &out) override {
-    api_->gemm_ranked_matrix_rhs_t(instance_, &a, &b, &out);
+    check(api_->gemm_ranked_matrix_rhs_t(at(LITNICE_SLOT(gemm_ranked_matrix_rhs_t)), &a, &b, &out),
+          "gemm_ranked_matrix_rhs_t");
   }
 
   void gemm_ranked_reduce_lhs_t(const TensorView &a, const TensorView &b,
                                 TensorView &out) override {
-    api_->gemm_ranked_reduce_lhs_t(instance_, &a, &b, &out);
+    check(api_->gemm_ranked_reduce_lhs_t(at(LITNICE_SLOT(gemm_ranked_reduce_lhs_t)), &a, &b, &out),
+          "gemm_ranked_reduce_lhs_t");
   }
 
   void gemm_ranked_reduce_lhs_t_accumulate(const TensorView &a,
                                            const TensorView &b,
                                            TensorView &out) override {
-    api_->gemm_ranked_reduce_lhs_t_accumulate(instance_, &a, &b, &out);
+    check(api_->gemm_ranked_reduce_lhs_t_accumulate(at(LITNICE_SLOT(gemm_ranked_reduce_lhs_t_accumulate)), &a, &b, &out),
+          "gemm_ranked_reduce_lhs_t_accumulate");
   }
 
   void gemm_batched(const TensorView &a, const TensorView &b,
                     TensorView &out) override {
-    api_->gemm_batched(instance_, &a, &b, &out);
+    check(api_->gemm_batched(instance_, &a, &b, &out), "gemm_batched");
   }
 
   void gemm_batched_lhs_t(const TensorView &a, const TensorView &b,
                           TensorView &out) override {
-    api_->gemm_batched_lhs_t(instance_, &a, &b, &out);
+    check(api_->gemm_batched_lhs_t(at(LITNICE_SLOT(gemm_batched_lhs_t)), &a, &b, &out), "gemm_batched_lhs_t");
   }
 
   void gemm_batched_rhs_t(const TensorView &a, const TensorView &b,
                           TensorView &out) override {
-    api_->gemm_batched_rhs_t(instance_, &a, &b, &out);
+    check(api_->gemm_batched_rhs_t(instance_, &a, &b, &out), "gemm_batched_rhs_t");
   }
 
   void transpose(const TensorView &x, TensorView &out) override {
-    api_->transpose(instance_, &x, &out);
+    check(api_->transpose(at(LITNICE_SLOT(transpose)), &x, &out), "transpose");
   }
 
   void layernorm_forward(const TensorView &x, const TensorView &gamma_1xC,
                          const TensorView &beta_1xC, TensorView &out) override {
-    api_->layernorm_forward(instance_, &x, &gamma_1xC, &beta_1xC,
-                            &out);
+    check(api_->layernorm_forward(instance_, &x, &gamma_1xC, &beta_1xC, &out),
+          "layernorm_forward");
   }
 
   void layernorm_backward(const TensorView &x, const TensorView &gamma_1xC,
                           const TensorView &dout, TensorView &dx,
                           TensorView &dgamma_1xC,
                           TensorView &dbeta_1xC) override {
-    api_->layernorm_backward(instance_, &x, &gamma_1xC, &dout,
-                             &dx, &dgamma_1xC, &dbeta_1xC);
+    check(api_->layernorm_backward(at(LITNICE_SLOT(layernorm_backward)), &x, &gamma_1xC, &dout, &dx,
+                                   &dgamma_1xC, &dbeta_1xC),
+          "layernorm_backward");
   }
 
   void embedding_lookup(const TensorView &table, const TensorView &ids,
                         TensorView &out) override {
-    api_->embedding_lookup(instance_, &table, &ids, &out);
+    check(api_->embedding_lookup(instance_, &table, &ids, &out), "embedding_lookup");
   }
 
-  void accumulate_embedding_grads(const TensorView &ids,
-                                  const TensorView &d_cur,
+  void accumulate_embedding_grads(const TensorView &ids, const TensorView &d_cur,
                                   TensorView &d_tok) override {
-    api_->accumulate_embedding_grads(instance_, &ids, &d_cur,
-                                     &d_tok);
+    check(api_->accumulate_embedding_grads(at(LITNICE_SLOT(accumulate_embedding_grads)), &ids, &d_cur, &d_tok),
+          "accumulate_embedding_grads");
   }
 
   void cross_entropy_mean(const TensorView &logits, const TensorView &targets,
                           TensorView &out_loss) override {
-    api_->cross_entropy_mean(instance_, &logits, &targets,
-                             &out_loss);
+    check(api_->cross_entropy_mean(at(LITNICE_SLOT(cross_entropy_mean)), &logits, &targets, &out_loss),
+          "cross_entropy_mean");
   }
 
   void cross_entropy_mean_backward_inplace(TensorView &logits,
                                            const TensorView &targets,
                                            TensorView &out_loss) override {
-    api_->cross_entropy_mean_backward_inplace(instance_, &logits,
-                                              &targets, &out_loss);
+    check(api_->cross_entropy_mean_backward_inplace(at(LITNICE_SLOT(cross_entropy_mean_backward_inplace)), &logits, &targets,
+                                                    &out_loss),
+          "cross_entropy_mean_backward_inplace");
   }
 
   float read_scalar_f32(const TensorView &x) override {
-    return api_->read_scalar_f32(instance_, &x);
+    float value = 0.0f;
+    check(api_->read_scalar_f32(at(LITNICE_SLOT(read_scalar_f32)), &x, &value), "read_scalar_f32");
+    return value;
   }
 
   void backward_from_logits_targets(TensorView &logits,
                                     const TensorView &targets) override {
-    api_->backward_from_logits_targets(instance_, &logits, &targets);
+    check(api_->backward_from_logits_targets(at(LITNICE_SLOT(backward_from_logits_targets)), &logits, &targets),
+          "backward_from_logits_targets");
   }
 
   void softmax_rows(const TensorView &x, TensorView &out) override {
-    api_->softmax_rows(instance_, &x, &out);
+    check(api_->softmax_rows(instance_, &x, &out), "softmax_rows");
   }
 
-  void softmax_backward_rows(const TensorView &softmax,
-                             const TensorView &dout,
+  void softmax_backward_rows(const TensorView &softmax, const TensorView &dout,
                              TensorView &dx) override {
-    api_->softmax_backward_rows(instance_, &softmax, &dout,
-                                &dx);
+    check(api_->softmax_backward_rows(at(LITNICE_SLOT(softmax_backward_rows)), &softmax, &dout, &dx),
+          "softmax_backward_rows");
   }
 
   void scaled_causal_softmax_rows(const TensorView &scores, float scale,
                                   TensorView &out) override {
-    api_->scaled_causal_softmax_rows(instance_, &scores, scale, &out);
+    check(api_->scaled_causal_softmax_rows(instance_, &scores, scale, &out),
+          "scaled_causal_softmax_rows");
+  }
+
+  bool supports_training() const override {
+    return (capabilities_ & LITNICE_BACKEND_CAP_TRAINING) != 0u;
   }
 
   bool supports_exec_context_iteration() const override {
-    return api_->supports_exec_context_iteration != nullptr &&
-           api_->supports_exec_context_iteration(instance_) != 0;
+    return (capabilities_ & LITNICE_BACKEND_CAP_EXEC_CONTEXT) != 0u;
   }
 
   void start_exec_context_iteration() override {
-    if (api_->start_exec_context_iteration == nullptr) {
-      throw std::runtime_error(
-          "DynamicLibraryBackend: exec context iteration is not supported");
-    }
-    api_->start_exec_context_iteration(instance_);
+    require_exec_context("exec context iteration");
+    check(api_->start_exec_context_iteration(at(LITNICE_SLOT(start_exec_context_iteration))), "start_exec_context_iteration");
   }
 
   void finish_exec_context_iteration() override {
-    if (api_->finish_exec_context_iteration == nullptr) {
-      throw std::runtime_error(
-          "DynamicLibraryBackend: exec context iteration is not supported");
-    }
-    api_->finish_exec_context_iteration(instance_);
+    require_exec_context("exec context iteration");
+    check(api_->finish_exec_context_iteration(at(LITNICE_SLOT(finish_exec_context_iteration))),
+          "finish_exec_context_iteration");
   }
 
   void start_exec_context_group() override {
-    if (api_->start_exec_context_group == nullptr) {
-      throw std::runtime_error(
-          "DynamicLibraryBackend: exec context group is not supported");
-    }
-    api_->start_exec_context_group(instance_);
+    require_exec_context("exec context group");
+    check(api_->start_exec_context_group(at(LITNICE_SLOT(start_exec_context_group))), "start_exec_context_group");
   }
 
   void finish_exec_context_group() override {
-    if (api_->finish_exec_context_group == nullptr) {
-      throw std::runtime_error(
-          "DynamicLibraryBackend: exec context group is not supported");
-    }
-    api_->finish_exec_context_group(instance_);
+    require_exec_context("exec context group");
+    check(api_->finish_exec_context_group(at(LITNICE_SLOT(finish_exec_context_group))), "finish_exec_context_group");
   }
 
   void gemm_batched_exec_context(const TensorView &a, const TensorView &b,
                                  TensorView &out) override {
-    if (api_->gemm_batched_exec_context == nullptr) {
-      throw std::runtime_error(
-          "DynamicLibraryBackend: exec context batched gemm is not supported");
-    }
-    api_->gemm_batched_exec_context(instance_, &a, &b, &out);
+    require_exec_context("exec context batched gemm");
+    check(api_->gemm_batched_exec_context(at(LITNICE_SLOT(gemm_batched_exec_context)), &a, &b, &out),
+          "gemm_batched_exec_context");
   }
 
   void gemm_batched_rhs_t_exec_context(const TensorView &a,
                                        const TensorView &b,
                                        TensorView &out) override {
-    if (api_->gemm_batched_rhs_t_exec_context == nullptr) {
-      throw std::runtime_error(
-          "DynamicLibraryBackend: exec context rhs-transposed batched gemm is not supported");
-    }
-    api_->gemm_batched_rhs_t_exec_context(instance_, &a, &b,
-                                          &out);
+    require_exec_context("exec context rhs-transposed batched gemm");
+    check(api_->gemm_batched_rhs_t_exec_context(at(LITNICE_SLOT(gemm_batched_rhs_t_exec_context)), &a, &b, &out),
+          "gemm_batched_rhs_t_exec_context");
   }
 
   void gemm_batched_lhs_t_exec_context(const TensorView &a,
                                        const TensorView &b,
                                        TensorView &out) override {
-    if (api_->gemm_batched_lhs_t_exec_context == nullptr) {
-      throw std::runtime_error(
-          "DynamicLibraryBackend: exec context lhs-transposed batched gemm is not supported");
-    }
-    api_->gemm_batched_lhs_t_exec_context(instance_, &a, &b,
-                                          &out);
+    require_exec_context("exec context lhs-transposed batched gemm");
+    check(api_->gemm_batched_lhs_t_exec_context(at(LITNICE_SLOT(gemm_batched_lhs_t_exec_context)), &a, &b, &out),
+          "gemm_batched_lhs_t_exec_context");
   }
 
   void scaled_causal_softmax_rows_exec_context(
       const TensorView &scores, float scale, TensorView &out) override {
-    if (api_->scaled_causal_softmax_rows_exec_context == nullptr) {
-      throw std::runtime_error(
-          "DynamicLibraryBackend: exec context causal softmax is not supported");
-    }
-    api_->scaled_causal_softmax_rows_exec_context(instance_, &scores,
-                                                  scale, &out);
+    require_exec_context("exec context causal softmax");
+    check(api_->scaled_causal_softmax_rows_exec_context(at(LITNICE_SLOT(scaled_causal_softmax_rows_exec_context)), &scores, scale,
+                                                        &out),
+          "scaled_causal_softmax_rows_exec_context");
   }
 
   void softmax_backward_causal_rows_exec_context(const TensorView &softmax,
                                                  const TensorView &dout,
                                                  TensorView &dx) override {
-    if (api_->softmax_backward_causal_rows_exec_context == nullptr) {
-      throw std::runtime_error(
-          "DynamicLibraryBackend: exec context causal softmax backward is not supported");
-    }
-    api_->softmax_backward_causal_rows_exec_context(
-        instance_, &softmax, &dout, &dx);
+    require_exec_context("exec context causal softmax backward");
+    check(api_->softmax_backward_causal_rows_exec_context(at(LITNICE_SLOT(softmax_backward_causal_rows_exec_context)), &softmax,
+                                                          &dout, &dx),
+          "softmax_backward_causal_rows_exec_context");
   }
 
   void softmax_backward_causal_rows(const TensorView &softmax,
                                     const TensorView &dout,
                                     TensorView &dx) override {
-    api_->softmax_backward_causal_rows(instance_, &softmax, &dout,
-                                       &dx);
+    check(api_->softmax_backward_causal_rows(at(LITNICE_SLOT(softmax_backward_causal_rows)), &softmax, &dout, &dx),
+          "softmax_backward_causal_rows");
   }
 
   void apply_causal_mask_inplace(TensorView &scores, float neg_inf) override {
-    api_->apply_causal_mask_inplace(instance_, &scores, neg_inf);
+    check(api_->apply_causal_mask_inplace(instance_, &scores, neg_inf),
+          "apply_causal_mask_inplace");
   }
 
   void rotary_embedding_inplace(TensorView &x, int64_t n_heads, float base,
                                 bool inverse, int64_t first_position) override {
-    api_->rotary_embedding_inplace(instance_, &x, n_heads, base,
-                                   inverse ? 1u : 0u, first_position);
+    check(api_->rotary_embedding_inplace(instance_, &x, n_heads, base,
+                                         inverse ? 1u : 0u, first_position),
+          "rotary_embedding_inplace");
   }
 
-  uint32_t fused_ops() const override {
-    return api_->fused_ops != nullptr ? api_->fused_ops(instance_) : 0u;
-  }
+  uint32_t fused_ops() const override { return fused_ops_; }
 
+  // A fused op without its bit is the base class's refusal, as before: the
+  // program composes it from the core ops and should not get here.
   void causal_attention_forward(const TensorView &qkv, int64_t n_heads,
                                 float scale, TensorView &out,
                                 TensorView &stats) override {
-    if (api_->causal_attention_forward == nullptr) {
+    if (!has_fused(LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_BF16ACT)) {
       DeviceBackend::causal_attention_forward(qkv, n_heads, scale, out, stats);
       return;
     }
-    api_->causal_attention_forward(instance_, &qkv, n_heads, scale, &out,
-                                   &stats);
+    check(api_->causal_attention_forward(at(LITNICE_SLOT(causal_attention_forward)), &qkv, n_heads, scale, &out,
+                                         &stats),
+          "causal_attention_forward");
   }
 
   void causal_attention_backward(const TensorView &qkv, const TensorView &out,
                                  const TensorView &dout,
                                  const TensorView &stats, int64_t n_heads,
                                  float scale, TensorView &dqkv) override {
-    if (api_->causal_attention_backward == nullptr) {
+    if (!has_fused(LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_BF16ACT)) {
       DeviceBackend::causal_attention_backward(qkv, out, dout, stats, n_heads,
                                                scale, dqkv);
       return;
     }
-    api_->causal_attention_backward(instance_, &qkv, &out, &dout, &stats,
-                                    n_heads, scale, &dqkv);
+    check(api_->causal_attention_backward(at(LITNICE_SLOT(causal_attention_backward)), &qkv, &out, &dout, &stats,
+                                          n_heads, scale, &dqkv),
+          "causal_attention_backward");
+  }
+
+  void causal_attention_f32_forward(const TensorView &qkv, int64_t n_heads,
+                                    float scale, TensorView &out,
+                                    TensorView &stats) override {
+    if (!has_fused(LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_F32)) {
+      DeviceBackend::causal_attention_f32_forward(qkv, n_heads, scale, out, stats);
+      return;
+    }
+    check(api_->causal_attention_f32_forward(at(LITNICE_SLOT(causal_attention_f32_forward)),
+                                             &qkv, n_heads, scale, &out, &stats),
+          "causal_attention_f32_forward");
+  }
+
+  void causal_attention_f32_backward(const TensorView &qkv, const TensorView &out,
+                                     const TensorView &dout,
+                                     const TensorView &stats, int64_t n_heads,
+                                     float scale, TensorView &dqkv) override {
+    if (!has_fused(LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_F32)) {
+      DeviceBackend::causal_attention_f32_backward(qkv, out, dout, stats, n_heads,
+                                                   scale, dqkv);
+      return;
+    }
+    check(api_->causal_attention_f32_backward(at(LITNICE_SLOT(causal_attention_f32_backward)),
+                                              &qkv, &out, &dout, &stats, n_heads, scale,
+                                              &dqkv),
+          "causal_attention_f32_backward");
   }
 
   void linear_forward(const TensorView &x, const TensorView &w,
                       const TensorView &bias, bool relu,
                       TensorView &out) override {
-    if (api_->linear_forward == nullptr) {
+    if (!has_fused(LITNICE_BACKEND_FUSED_LINEAR)) {
       DeviceBackend::linear_forward(x, w, bias, relu, out);
       return;
     }
-    api_->linear_forward(instance_, &x, &w, &bias, relu ? 1u : 0u, &out);
+    check(api_->linear_forward(at(LITNICE_SLOT(linear_forward)), &x, &w, &bias, relu ? 1u : 0u, &out),
+          "linear_forward");
   }
 
   void linear_backward_params(const TensorView &x, const TensorView &dy,
                               TensorView &dw, TensorView &dbias) override {
-    if (api_->linear_backward_params == nullptr) {
+    if (!has_fused(LITNICE_BACKEND_FUSED_LINEAR)) {
       DeviceBackend::linear_backward_params(x, dy, dw, dbias);
       return;
     }
-    api_->linear_backward_params(instance_, &x, &dy, &dw, &dbias);
+    check(api_->linear_backward_params(at(LITNICE_SLOT(linear_backward_params)), &x, &dy, &dw, &dbias),
+          "linear_backward_params");
   }
 
   void linear_backward_params_accumulate(const TensorView &x,
                                          const TensorView &dy, TensorView &dw,
                                          TensorView &dbias) override {
-    if (api_->linear_backward_params_accumulate == nullptr) {
+    if (!has_fused(LITNICE_BACKEND_FUSED_LINEAR)) {
       DeviceBackend::linear_backward_params_accumulate(x, dy, dw, dbias);
       return;
     }
-    api_->linear_backward_params_accumulate(instance_, &x, &dy, &dw, &dbias);
+    check(api_->linear_backward_params_accumulate(at(LITNICE_SLOT(linear_backward_params_accumulate)), &x, &dy, &dw, &dbias),
+          "linear_backward_params_accumulate");
   }
 
   void linear_forward_gelu(const TensorView &x, const TensorView &w,
                            const TensorView &bias, TensorView &out) override {
-    if (api_->linear_forward_gelu == nullptr) {
+    if (!has_fused(LITNICE_BACKEND_FUSED_LINEAR_GELU)) {
       DeviceBackend::linear_forward_gelu(x, w, bias, out);
       return;
     }
-    api_->linear_forward_gelu(instance_, &x, &w, &bias, &out);
+    check(api_->linear_forward_gelu(at(LITNICE_SLOT(linear_forward_gelu)), &x, &w, &bias, &out),
+          "linear_forward_gelu");
   }
 
   void linear_forward_gelu_aux(const TensorView &x, const TensorView &w,
                                const TensorView &bias, TensorView &out,
                                TensorView &aux) override {
-    if (api_->linear_forward_gelu_aux == nullptr) {
+    if (!has_fused(LITNICE_BACKEND_FUSED_LINEAR_GELU)) {
       DeviceBackend::linear_forward_gelu_aux(x, w, bias, out, aux);
       return;
     }
-    api_->linear_forward_gelu_aux(instance_, &x, &w, &bias, &out, &aux);
+    check(api_->linear_forward_gelu_aux(at(LITNICE_SLOT(linear_forward_gelu_aux)), &x, &w, &bias, &out, &aux),
+          "linear_forward_gelu_aux");
   }
 
   void linear_backward_input_dgelu(const TensorView &dy, const TensorView &w,
                                    const TensorView &aux,
                                    TensorView &dx) override {
-    if (api_->linear_backward_input_dgelu == nullptr) {
+    if (!has_fused(LITNICE_BACKEND_FUSED_LINEAR_GELU)) {
       DeviceBackend::linear_backward_input_dgelu(dy, w, aux, dx);
       return;
     }
-    api_->linear_backward_input_dgelu(instance_, &dy, &w, &aux, &dx);
+    check(api_->linear_backward_input_dgelu(at(LITNICE_SLOT(linear_backward_input_dgelu)), &dy, &w, &aux, &dx),
+          "linear_backward_input_dgelu");
   }
 
   void adamw_step(TensorView &params, const TensorView &grads, TensorView &m,
                   TensorView &v, uint64_t step, float learning_rate,
                   float beta1, float beta2, float weight_decay,
                   bool apply_weight_decay) override {
-    api_->adamw_step(instance_, &params, &grads, &m, &v,
-                     step, learning_rate, beta1, beta2, weight_decay,
-                     apply_weight_decay ? 1u : 0u);
+    check(api_->adamw_step(at(LITNICE_SLOT(adamw_step)), &params, &grads, &m, &v, step, learning_rate,
+                           beta1, beta2, weight_decay, apply_weight_decay ? 1u : 0u),
+          "adamw_step");
   }
 
   bool is_file2device_read_supported() const override {
-    return api_->is_file2device_read_supported(instance_) != 0;
+    return (capabilities_ & LITNICE_BACKEND_CAP_FILE_TO_DEVICE) != 0u;
   }
 
   void read_file2device(const std::string &path, void *dst, uint64_t size,
                         uint64_t file_offset) override {
-    api_->read_file2device(instance_, path.c_str(), dst, size, file_offset);
+    if (!is_file2device_read_supported()) {
+      throw std::runtime_error("DynamicLibraryBackend: backend " + library_ +
+                               " has no read_file2device "
+                               "(LITNICE_BACKEND_CAP_FILE_TO_DEVICE clear)");
+    }
+    check(api_->read_file2device(at(LITNICE_SLOT(read_file2device)), path.c_str(), dst, size, file_offset),
+          "read_file2device");
   }
 
   void timing_mark_begin(uint32_t op_id) override {
-    api_->timing_mark_begin(instance_, op_id);
+    check(api_->timing_mark_begin(instance_, op_id), "timing_mark_begin");
   }
 
-  void timing_mark_end() override { api_->timing_mark_end(instance_); }
+  void timing_mark_end() override {
+    check(api_->timing_mark_end(instance_), "timing_mark_end");
+  }
 
-  BackendTimingReport timing_report() override {
-    return api_->timing_report(instance_);
+  LitniceBackendTimingReport timing_report() override {
+    LitniceBackendTimingReport report{};
+    check(api_->timing_report(instance_, &report), "timing_report");
+    return report;
   }
 
   void timing_prepare(uint64_t max_marks) override {
-    api_->timing_prepare(instance_, max_marks);
+    check(api_->timing_prepare(instance_, max_marks), "timing_prepare");
+  }
+
+  bool supports_test_entry() const override {
+    return (capabilities_ & LITNICE_BACKEND_CAP_TEST_ENTRY) != 0u;
+  }
+
+  void test_entry(uint32_t op, const std::vector<const TensorView *> &tensors,
+                  const std::vector<float> &scalars) override {
+    if (!supports_test_entry()) {
+      DeviceBackend::test_entry(op, tensors, scalars);
+      return;
+    }
+    std::vector<const LitniceTensor *> views(tensors.begin(), tensors.end());
+    check(api_->test_entry(at(LITNICE_SLOT(test_entry)), op, views.data(),
+                           static_cast<uint32_t>(views.size()), scalars.data(),
+                           static_cast<uint32_t>(scalars.size())),
+          "test_entry");
+  }
+
+  BackendComposition composition() const override {
+    BackendComposition c;
+    c.base = library_;
+    if (overlays_ != nullptr) {
+      c.overlays = overlays_->libraries();
+      c.lines = overlays_->composition();
+    }
+    return c;
   }
 
 private:
+  using Entry = backend_entries::Entry;
+  using Group = backend_entries::Group;
+  static const std::vector<Entry> &entries() { return backend_entries::all(); }
+
+  bool is_set(const Entry &e) const { return backend_entries::is_set(table_, e); }
+
+  // Why e is required, or nullptr when it is not.
+  const char *required_by(const Entry &e) const {
+    return backend_entries::required_by(e, capabilities_, fused_ops_);
+  }
+
+  void load_table() {
+    auto *get_api = reinterpret_cast<LitniceBackendGetApiFn>(
+        dlsym(library_handle_, "litnice_backend_get_api"));
+    if (get_api == nullptr) {
+      const char *err = dlerror();
+      const std::string reason = err != nullptr ? err : "missing symbol";
+      if (dlsym(library_handle_, "litnice_backend_overlay_get_api") != nullptr) {
+        throw std::runtime_error("DynamicLibraryBackend: " + library_ +
+                                 " exports litnice_backend_overlay_get_api: it is an "
+                                 "overlay, not a backend (list it in backend.overlays)");
+      }
+      throw std::runtime_error("DynamicLibraryBackend: failed to resolve backend API: " +
+                               reason);
+    }
+    const LitniceBackendApiV1 *exported = get_api();
+    if (exported == nullptr) {
+      throw std::runtime_error("DynamicLibraryBackend: backend " + library_ +
+                               ": litnice_backend_get_api returned NULL");
+    }
+    if (exported->abi_version != LITNICE_BACKEND_ABI_VERSION) {
+      throw std::runtime_error(
+          "DynamicLibraryBackend: backend " + library_ + " has ABI version " +
+          std::to_string(exported->abi_version) + "; this program supports version " +
+          std::to_string(LITNICE_BACKEND_ABI_VERSION) +
+          " (rebuild the backend against this program's plugin SDK)");
+    }
+    if (exported->struct_size < LITNICE_BACKEND_API_V1_MIN_SIZE) {
+      throw std::runtime_error(
+          "DynamicLibraryBackend: backend " + library_ + " has struct_size " +
+          std::to_string(exported->struct_size) +
+          ", smaller than LITNICE_BACKEND_API_V1_MIN_SIZE (" +
+          std::to_string(LITNICE_BACKEND_API_V1_MIN_SIZE) + " bytes)");
+    }
+    // Only what the backend declares is read: entries past its struct_size
+    // stay NULL in this zeroed copy.
+    declared_size_ = exported->struct_size;
+    std::memset(&table_, 0, sizeof(table_));
+    std::memcpy(&table_, exported,
+                std::min<size_t>(exported->struct_size, sizeof(table_)));
+    api_ = &table_;
+    for (const Entry &e : entries()) {
+      if (e.group == Group::Core && !is_set(e)) refuse_null(e, "the mandatory core");
+    }
+  }
+
+  void create_instance() {
+    std::string first_error;
+    for (Device candidate : {Device::GPU, Device::CPU}) {
+      char err[512] = {0};
+      instance_ = api_->create(static_cast<uint32_t>(candidate), err, sizeof(err));
+      if (instance_ != nullptr) break;
+      if (first_error.empty()) first_error = err;
+    }
+    if (instance_ == nullptr) {
+      std::string msg = "DynamicLibraryBackend: backend create failed";
+      if (!first_error.empty()) msg += ": " + first_error;
+      throw std::runtime_error(msg);
+    }
+  }
+
+  void read_capabilities() {
+    uint32_t device = 0;
+    check(api_->device(instance_, &device), "device");
+    device_ = static_cast<Device>(device);
+    check(api_->precision_variants(instance_, &precision_variants_), "precision_variants");
+    check(api_->fused_ops(instance_, &fused_ops_), "fused_ops");
+    check(api_->capabilities(instance_, &capabilities_), "capabilities");
+  }
+
+  void check_table() const {
+    for (const Entry &e : entries()) {
+      const char *why = required_by(e);
+      if (why != nullptr && !is_set(e)) refuse_null(e, why);
+    }
+  }
+
+  [[noreturn]] void refuse_null(const Entry &e, const char *why) const {
+    const bool past = e.offset + sizeof(void (*)()) > declared_size_;
+    throw std::runtime_error(
+        "DynamicLibraryBackend: backend " + library_ + ": entry " + e.name +
+        " is NULL" +
+        (past ? " (past struct_size " + std::to_string(declared_size_) + ")" : "") +
+        ", but " + why + " requires it");
+  }
+
+  void check(int rc, const char *entry) const {
+    if (rc != 0) fail(entry);
+  }
+
+  void compose_overlays(const std::vector<std::string> &paths) {
+    // The overlays' view of the base (LitniceBackendBase.api) is the base's
+    // own table, kept as loaded: composition rewrites table_, never this.
+    base_table_ = table_;
+    BackendOverlays::Base base;
+    base.library = library_;
+    base.table = &base_table_;
+    base.instance = instance_;
+    base.device = static_cast<uint32_t>(device_);
+    base.capabilities = capabilities_;
+    base.fused_ops = fused_ops_;
+    overlays_ = std::make_unique<BackendOverlays>(paths, base, table_, owners_);
+    capabilities_ = overlays_->capabilities();
+    fused_ops_ = overlays_->fused_ops();
+    std::string summary = "base " + library_;
+    for (const std::string &line : overlays_->composition()) summary += "; " + line;
+    logger().log(backend_events::kBackendComposition, summary);
+  }
+
+  // The instance that owns an entry's slot: the base's, or an overlay's.
+  void *at(size_t slot) const {
+    const uint8_t owner = owners_[slot];
+    return owner == 0 ? instance_ : overlays_->instance(owner);
+  }
+
+  // The backend's own message, as the program's in-process backends throw
+  // it; the entry's name when the backend gives none. An entry an overlay
+  // owns fails with that overlay's message, prefixed with its library.
+  [[noreturn]] void fail(const char *entry) const {
+    if (overlays_ != nullptr) {
+      for (const Entry &e : entries()) {
+        if (std::strcmp(e.name, entry) != 0) continue;
+        const uint8_t owner = owners_[BackendOverlays::slot_of(e.offset)];
+        if (owner != 0) throw std::runtime_error(overlays_->failure(owner, entry));
+      }
+    }
+    const char *message = api_->last_error(instance_);
+    if (message == nullptr || message[0] == '\0') {
+      throw std::runtime_error("DynamicLibraryBackend: backend " + library_ + ": " +
+                               entry + " failed");
+    }
+    throw std::runtime_error(message);
+  }
+
+  bool has_fused(uint32_t bit) const { return (fused_ops_ & bit) != 0u; }
+
+  void require_exec_context(const char *what) const {
+    if (!supports_exec_context_iteration()) {
+      throw std::runtime_error(std::string("DynamicLibraryBackend: ") + what +
+                               " is not supported");
+    }
+  }
+
+  std::string library_;
   void *library_handle_ = nullptr;
-  const BackendApiV1 *api_ = nullptr;
+  LitniceBackendApiV1 table_{};
+  uint32_t declared_size_ = 0;  // the backend's struct_size
+  // With overlays: the base's table as loaded (after the MIN-size copy, before
+  // composition), which LitniceBackendBase.api points to.
+  LitniceBackendApiV1 base_table_{};
+  const LitniceBackendApiV1 *api_ = nullptr;  // &table_ once loaded
   void *instance_ = nullptr;
   Device device_ = Device::CPU;
+  uint32_t precision_variants_ = 0;
+  uint32_t fused_ops_ = 0;
+  uint32_t capabilities_ = 0;
+  BackendOverlays::Owners owners_{};  // all 0 (the base) without overlays
+  std::unique_ptr<BackendOverlays> overlays_;
 };
+#undef LITNICE_SLOT
 }
 
 Device DefaultCpuBackend::device() const { return Device::CPU; }
@@ -651,7 +878,7 @@ void DefaultCpuBackend::free(void *ptr) {
 DeviceMemoryInfo DefaultCpuBackend::memory_info() const { return {}; }
 
 uint32_t DefaultCpuBackend::precision_variants() const {
-  return kPrecisionVariantF32;
+  return LITNICE_BACKEND_PRECISION_F32;
 }
 
 void DefaultCpuBackend::copy_host2device(void *dst, const void *src, uint64_t bytes) {
@@ -1908,7 +2135,25 @@ void DeviceBackend::causal_attention_forward(const TensorView &, int64_t,
                                              TensorView &) {
   throw std::runtime_error(
       "DeviceBackend: causal_attention_forward is not implemented by this "
-      "backend (no kFusedOpCausalAttentionBf16Act)");
+      "backend (no LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_BF16ACT)");
+}
+
+void DeviceBackend::causal_attention_f32_forward(const TensorView &, int64_t,
+                                                 float, TensorView &,
+                                                 TensorView &) {
+  throw std::runtime_error(
+      "DeviceBackend: causal_attention_f32_forward is not implemented by this "
+      "backend (no LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_F32)");
+}
+
+void DeviceBackend::causal_attention_f32_backward(const TensorView &,
+                                                  const TensorView &,
+                                                  const TensorView &,
+                                                  const TensorView &, int64_t,
+                                                  float, TensorView &) {
+  throw std::runtime_error(
+      "DeviceBackend: causal_attention_f32_backward is not implemented by this "
+      "backend (no LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_F32)");
 }
 
 void DeviceBackend::causal_attention_backward(const TensorView &,
@@ -1918,14 +2163,14 @@ void DeviceBackend::causal_attention_backward(const TensorView &,
                                               float, TensorView &) {
   throw std::runtime_error(
       "DeviceBackend: causal_attention_backward is not implemented by this "
-      "backend (no kFusedOpCausalAttentionBf16Act)");
+      "backend (no LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_BF16ACT)");
 }
 
 void DeviceBackend::linear_forward(const TensorView &, const TensorView &,
                                    const TensorView &, bool, TensorView &) {
   throw std::runtime_error(
       "DeviceBackend: linear_forward is not implemented by this backend (no "
-      "kFusedOpLinear)");
+      "LITNICE_BACKEND_FUSED_LINEAR)");
 }
 
 void DeviceBackend::linear_backward_params(const TensorView &,
@@ -1933,7 +2178,7 @@ void DeviceBackend::linear_backward_params(const TensorView &,
                                            TensorView &) {
   throw std::runtime_error(
       "DeviceBackend: linear_backward_params is not implemented by this "
-      "backend (no kFusedOpLinear)");
+      "backend (no LITNICE_BACKEND_FUSED_LINEAR)");
 }
 
 void DeviceBackend::linear_backward_params_accumulate(const TensorView &,
@@ -1942,14 +2187,14 @@ void DeviceBackend::linear_backward_params_accumulate(const TensorView &,
                                                       TensorView &) {
   throw std::runtime_error(
       "DeviceBackend: linear_backward_params_accumulate is not implemented by "
-      "this backend (no kFusedOpLinear)");
+      "this backend (no LITNICE_BACKEND_FUSED_LINEAR)");
 }
 
 void DeviceBackend::linear_forward_gelu(const TensorView &, const TensorView &,
                                         const TensorView &, TensorView &) {
   throw std::runtime_error(
       "DeviceBackend: linear_forward_gelu is not implemented by this backend "
-      "(no kFusedOpLinearGelu)");
+      "(no LITNICE_BACKEND_FUSED_LINEAR_GELU)");
 }
 
 void DeviceBackend::linear_forward_gelu_aux(const TensorView &,
@@ -1958,7 +2203,7 @@ void DeviceBackend::linear_forward_gelu_aux(const TensorView &,
                                             TensorView &) {
   throw std::runtime_error(
       "DeviceBackend: linear_forward_gelu_aux is not implemented by this "
-      "backend (no kFusedOpLinearGelu)");
+      "backend (no LITNICE_BACKEND_FUSED_LINEAR_GELU)");
 }
 
 void DeviceBackend::linear_backward_input_dgelu(const TensorView &,
@@ -1967,14 +2212,27 @@ void DeviceBackend::linear_backward_input_dgelu(const TensorView &,
                                                 TensorView &) {
   throw std::runtime_error(
       "DeviceBackend: linear_backward_input_dgelu is not implemented by this "
-      "backend (no kFusedOpLinearGelu)");
+      "backend (no LITNICE_BACKEND_FUSED_LINEAR_GELU)");
+}
+
+void DeviceBackend::test_entry(uint32_t op, const std::vector<const TensorView *> &,
+                               const std::vector<float> &) {
+  throw std::runtime_error("DeviceBackend: test_entry (test op " + std::to_string(op) +
+                           ") is not provided by this backend (no "
+                           "LITNICE_BACKEND_CAP_TEST_ENTRY)");
 }
 
 std::unique_ptr<DeviceBackend> DeviceBackend::create_instance(
     const Config &cfg, const std::vector<IBackendObserver *> &observers) {
   std::unique_ptr<DeviceBackend> backend;
+  if (!cfg.backend.overlays.empty() && cfg.backend.library.empty()) {
+    throw std::runtime_error(
+        "DeviceBackend: backend.overlays needs backend.library: overlays add to a "
+        "backend library, not to the built-in CPU backend");
+  }
   if (!cfg.backend.library.empty()) {
-    backend = std::make_unique<DynamicLibraryBackend>(cfg.backend.library);
+    backend = std::make_unique<DynamicLibraryBackend>(cfg.backend.library,
+                                                      cfg.backend.overlays);
   } else {
     backend = std::make_unique<DefaultCpuBackend>();
   }

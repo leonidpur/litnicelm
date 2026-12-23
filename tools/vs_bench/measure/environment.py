@@ -38,21 +38,6 @@ def _package_version(name: str) -> str:
         return UNAVAILABLE
 
 
-def _header_version(header: Path, prefix: str) -> str:
-    """MAJOR.MINOR.PATCH from ``#define <prefix>_{MAJOR,MINOR,PATCH}...`` lines."""
-    try:
-        text = header.read_text()
-    except OSError:
-        return UNAVAILABLE
-    parts = []
-    for part in ("MAJOR", "MINOR", "PATCH"):
-        match = re.search(rf"#define {prefix}{part}(?:LEVEL|_VERSION)?\s+(\d+)", text)
-        if match is None:
-            return UNAVAILABLE
-        parts.append(match.group(1))
-    return ".".join(parts)
-
-
 def _cmake_cache(build_directory: Path) -> dict[str, str]:
     try:
         lines = (build_directory / "CMakeCache.txt").read_text().splitlines()
@@ -85,15 +70,9 @@ def _litnicelm_build_versions() -> dict[str, object]:
     cache = _cmake_cache(REPOSITORY / "build")
     nvcc = cache.get("CMAKE_CUDA_COMPILER", "nvcc")
     nvcc_release = re.search(r"release ([\d.]+)", _command_output([nvcc, "--version"]))
-    cudnn_include = Path(cache.get("CUDNN_INCLUDE_DIR", "/nonexistent"))
-    frontend_include = Path(cache.get("CUDNN_FRONTEND_INCLUDE_DIR", "/nonexistent"))
     return {
         "build_type": cache.get("CMAKE_BUILD_TYPE", UNAVAILABLE),
         "nvcc": nvcc_release.group(1) if nvcc_release else UNAVAILABLE,
-        "cudnn": _header_version(cudnn_include / "cudnn_version.h", "CUDNN_"),
-        "cudnn_frontend": _header_version(
-            frontend_include / "cudnn_frontend_version.h", "CUDNN_FRONTEND_"
-        ),
     }
 
 

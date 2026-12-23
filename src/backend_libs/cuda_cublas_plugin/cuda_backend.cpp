@@ -4,20 +4,23 @@
 
 #include "cuda_backend.hpp"
 #include "cublas_gemm.hpp"
-#include "cublaslt_linear.hpp"
 #include "cuda_kernel_launchers.hpp"
 #include "cuda_tensor_view.hpp"
-#include "cudnn_attention.hpp"
 
 #include <cublas_v2.h>
 #include <cuda_runtime.h>
 
 #include <litnicelm_utils/checks.hpp>
 
+#include "../../model/backend/native_handle_source.hpp"
+
+#include <backend_plugin_api.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -34,7 +37,8 @@ inline constexpr cublasMath_t kCublasMathMode = static_cast<cublasMath_t>(
 
 namespace {
 
-class CuBlasPluginBackend final : public DeviceBackend {
+class CuBlasPluginBackend final : public DeviceBackend,
+                                  public NativeHandleSource {
   struct CudaExecutionLane {
     cudaStream_t stream = nullptr;
     cublasHandle_t cublas = nullptr;
@@ -115,7 +119,7 @@ public:
   // Every op that takes activations has an <op>_bf16act kernel (the op
   // test's --bf16act run covers each one).
   uint32_t precision_variants() const override {
-    return kPrecisionVariantF32 | kPrecisionVariantBf16Act;
+    return LITNICE_BACKEND_PRECISION_F32 | LITNICE_BACKEND_PRECISION_BF16ACT;
   }
 
   void copy_host2device(void *dst, const void *src, uint64_t bytes) override {
@@ -775,98 +779,6 @@ public:
                                               first_position);
   }
 
-  uint32_t fused_ops() const override {
-    return kFusedOpLinear | kFusedOpLinearGelu |
-           (CudnnAttention::available() ? kFusedOpCausalAttentionBf16Act : 0u);
-  }
-
-  // cuBLASLt with the epilogue; the unfused ops when it has no algorithm
-  // for the call or an operand is strided.
-  void linear_forward(const TensorView &x, const TensorView &w,
-                      const TensorView &bias, bool relu,
-                      TensorView &out) override {
-    const PrecisionVariant variant = precision_variant_of(x);
-    const DType act = activation_dtype(variant);
-    check_cuda_row_major(x, {act}, "linear_forward(x)");
-    check_cuda_row_major(w, {act}, "linear_forward(w)");
-    check_cuda_row_major(bias, {DType::F32}, "linear_forward(bias)");
-    check_cuda_row_major(out, {act}, "linear_forward(out)");
-    if (tensor_rows(out) == 0 || tensor_cols(out) == 0) {
-      return;
-    }
-    if (lt_linear().try_forward(x, w, bias, relu, out)) {
-      return;
-    }
-    gemm_ranked_matrix_rhs(x, w, out);
-    relu ? add_bias_relu_rowwise_inplace(out, bias)
-         : add_bias_rowwise(out, bias, out);
-  }
-
-  void linear_forward_gelu(const TensorView &x, const TensorView &w,
-                           const TensorView &bias, TensorView &out) override {
-    TensorView no_aux;
-    run_linear_forward_gelu(x, w, bias, out, no_aux);
-  }
-
-  void linear_forward_gelu_aux(const TensorView &x, const TensorView &w,
-                               const TensorView &bias, TensorView &out,
-                               TensorView &aux) override {
-    check_cuda_row_major(aux, {activation_dtype(precision_variant_of(x))},
-                         "linear_forward_gelu_aux(aux)");
-    run_linear_forward_gelu(x, w, bias, out, aux);
-  }
-
-  // cuBLASLt with the DGELU epilogue; else the GEMM into dx and
-  // gelu_backward in place.
-  void linear_backward_input_dgelu(const TensorView &dy, const TensorView &w,
-                                   const TensorView &aux,
-                                   TensorView &dx) override {
-    const PrecisionVariant variant = precision_variant_of(dy);
-    const DType act = activation_dtype(variant);
-    check_cuda_row_major(dy, {act}, "linear_backward_input_dgelu(dy)");
-    check_cuda_row_major(w, {act}, "linear_backward_input_dgelu(w)");
-    check_cuda_row_major(aux, {act}, "linear_backward_input_dgelu(aux)");
-    check_cuda_row_major(dx, {act}, "linear_backward_input_dgelu(dx)");
-    if (tensor_rows(dx) == 0 || tensor_cols(dx) == 0) {
-      return;
-    }
-    if (lt_linear().try_backward_input_dgelu(dy, w, aux, dx)) {
-      return;
-    }
-    gemm_ranked_matrix_rhs_t(dy, w, dx);
-    gelu_backward(aux, dx, dx);
-  }
-
-  void linear_backward_params(const TensorView &x, const TensorView &dy,
-                              TensorView &dw, TensorView &dbias) override {
-    run_linear_backward_params(x, dy, dw, dbias, /*accumulate=*/false);
-  }
-
-  void linear_backward_params_accumulate(const TensorView &x,
-                                         const TensorView &dy, TensorView &dw,
-                                         TensorView &dbias) override {
-    run_linear_backward_params(x, dy, dw, dbias, /*accumulate=*/true);
-  }
-
-  void causal_attention_forward(const TensorView &qkv, int64_t n_heads,
-                                float scale, TensorView &out,
-                                TensorView &stats) override {
-    if (qkv.dim(0) == 0 || qkv.dim(1) == 0) {
-      return;
-    }
-    cudnn_attention().forward(qkv, n_heads, scale, out, stats);
-  }
-
-  void causal_attention_backward(const TensorView &qkv, const TensorView &out,
-                                 const TensorView &dout,
-                                 const TensorView &stats, int64_t n_heads,
-                                 float scale, TensorView &dqkv) override {
-    if (qkv.dim(0) == 0 || qkv.dim(1) == 0) {
-      return;
-    }
-    cudnn_attention().backward(qkv, out, dout, stats, n_heads, scale, dqkv);
-  }
-
   void adamw_step(TensorView &params, const TensorView &grads, TensorView &m,
                   TensorView &v, uint64_t step, float learning_rate,
                   float beta1, float beta2, float weight_decay,
@@ -955,16 +867,33 @@ public:
     timing_active_ = false;
   }
 
-  BackendTimingReport timing_report() override {
-    BackendTimingReport result{};
+  // The stream the next op runs on (an exec-context lane inside a group,
+  // otherwise the legacy default stream) and the current device.
+  bool native_handle(uint32_t kind, void *out, uint32_t out_size) const override {
+    if (kind == LITNICE_NATIVE_HANDLE_CUDA_STREAM && out_size == sizeof(cudaStream_t)) {
+      const cudaStream_t stream = timing_stream();
+      std::memcpy(out, &stream, sizeof(stream));
+      return true;
+    }
+    if (kind == LITNICE_NATIVE_HANDLE_CUDA_DEVICE && out_size == sizeof(int)) {
+      int ordinal = 0;
+      check_cuda(cudaGetDevice(&ordinal), "cudaGetDevice");
+      std::memcpy(out, &ordinal, sizeof(ordinal));
+      return true;
+    }
+    return false;
+  }
+
+  LitniceBackendTimingReport timing_report() override {
+    LitniceBackendTimingReport result{};
     if (timing_mark_count_ == 0) {
       result.dropped_marks = timing_dropped_marks_;
       return result;
     }
     // One synchronization covers every event in the pre-created pool.
     check_cuda(cudaDeviceSynchronize(), "cudaDeviceSynchronize(timing report)");
-    std::array<uint64_t, kBackendTimingMaxOps> counts{};
-    std::array<uint64_t, kBackendTimingMaxOps> nanoseconds{};
+    std::array<uint64_t, LITNICE_BACKEND_TIMING_MAX_OPS> counts{};
+    std::array<uint64_t, LITNICE_BACKEND_TIMING_MAX_OPS> nanoseconds{};
     for (size_t index = 0; index < timing_mark_count_; ++index) {
       const TimingMark &mark = timing_marks_[index];
       float elapsed_ms = 0.0f;
@@ -987,7 +916,7 @@ public:
     result.dropped_marks = timing_dropped_marks_;
     for (uint32_t op_id = 0; op_id < counts.size(); ++op_id) {
       if (counts[op_id] == 0) continue;
-      BackendTimingTotal &total = result.totals[result.total_count++];
+      LitniceBackendTimingTotal &total = result.totals[result.total_count++];
       total.op_id = op_id;
       total.count = counts[op_id];
       total.total_nanoseconds = nanoseconds[op_id];
@@ -1088,75 +1017,7 @@ private:
     return layernorm_row_stats_;
   }
 
-  // dw = x^T dy, or dw += x^T dy when accumulating; dbias = column sums of
-  // dy either way.
-  // cuBLASLt with GELU_BIAS (empty aux) or GELU_AUX_BIAS; else the GEMM
-  // (into aux when there is one) and add_bias_gelu_rowwise.
-  void run_linear_forward_gelu(const TensorView &x, const TensorView &w,
-                               const TensorView &bias, TensorView &out,
-                               TensorView &aux) {
-    const PrecisionVariant variant = precision_variant_of(x);
-    const DType act = activation_dtype(variant);
-    check_cuda_row_major(x, {act}, "linear_forward_gelu(x)");
-    check_cuda_row_major(w, {act}, "linear_forward_gelu(w)");
-    check_cuda_row_major(bias, {DType::F32}, "linear_forward_gelu(bias)");
-    check_cuda_row_major(out, {act}, "linear_forward_gelu(out)");
-    if (tensor_rows(out) == 0 || tensor_cols(out) == 0) {
-      return;
-    }
-    if (lt_linear().try_forward_gelu(x, w, bias, out, aux)) {
-      return;
-    }
-    if (aux.data() != nullptr) {
-      gemm_ranked_matrix_rhs(x, w, aux);
-      add_bias_gelu_rowwise(aux, bias, aux, out);
-      return;
-    }
-    gemm_ranked_matrix_rhs(x, w, out);
-    add_bias_gelu_rowwise(out, bias, aux, out);
-  }
-
-  void run_linear_backward_params(const TensorView &x, const TensorView &dy,
-                                  TensorView &dw, TensorView &dbias,
-                                  bool accumulate) {
-    const PrecisionVariant variant = precision_variant_of(x);
-    const DType act = activation_dtype(variant);
-    check_cuda_row_major(x, {act}, "linear_backward_params(x)");
-    check_cuda_row_major(dy, {act}, "linear_backward_params(dy)");
-    check_cuda_row_major(dw, {DType::F32}, "linear_backward_params(dw)");
-    check_cuda_row_major(dbias, {DType::F32}, "linear_backward_params(dbias)");
-    if (tensor_rows(x) == 0) {
-      if (!accumulate) {
-        fill(dw, 0.0f);
-      }
-      fill(dbias, 0.0f);
-      return;
-    }
-    if (lt_linear().try_backward_params(x, dy, dw, dbias, accumulate)) {
-      return;
-    }
-    accumulate ? gemm_ranked_reduce_lhs_t_accumulate(x, dy, dw)
-               : gemm_ranked_reduce_lhs_t(x, dy, dw);
-    row_sum(dy, dbias);
-  }
-
-  CublasLtLinear &lt_linear() {
-    if (lt_linear_ == nullptr) {
-      lt_linear_ = std::make_unique<CublasLtLinear>();
-    }
-    return *lt_linear_;
-  }
-
-  CudnnAttention &cudnn_attention() {
-    if (cudnn_attention_ == nullptr) {
-      cudnn_attention_ = std::make_unique<CudnnAttention>();
-    }
-    return *cudnn_attention_;
-  }
-
   cublasHandle_t handle_ = nullptr;
-  std::unique_ptr<CudnnAttention> cudnn_attention_;  // created on first use
-  std::unique_ptr<CublasLtLinear> lt_linear_;        // created on first use
   float *scratch_loss_ = nullptr;  // backward_from_logits_targets' unused loss
   // layernorm_backward's (mean, inv_std) per row, grown on demand.
   float *layernorm_row_stats_ = nullptr;
@@ -1186,12 +1047,6 @@ DeviceBackend *create_backend(uint32_t device) {
                   static_cast<Device>(device) == Device::GPU,
                   "cuda_cublas_plugin", "only gpu device is supported");
   return new CuBlasPluginBackend();
-}
-
-DeviceBackend &backend_from_opaque(void *backend) {
-  checker().check(CheckKind::Layout, backend != nullptr,
-                  "cuda_cublas_plugin", "null backend instance");
-  return *reinterpret_cast<DeviceBackend *>(backend);
 }
 
 } // namespace cuda_cublas_plugin

@@ -19,7 +19,7 @@
 // Usage: litnice_attention_core_test <backend plugin .so> <attention_core.json>
 
 #include "attention/attention_dims.hpp"
-#include "backend/backend_plugin_api.hpp"
+#include <backend_plugin_api.h>
 #include "backend/device_backend.hpp"
 #include "attention/composed_self_attention.hpp"
 #include "attention/core/cudnn_flash_attention_core.hpp"
@@ -455,7 +455,9 @@ std::vector<float> scaled_values(size_t count, uint32_t seed, float scale, bool 
 enum class ProjectionSlot { Qkv, Output };
 
 // Each projection variant against FP64 host math; the ReLU flag checks
-// Ops::linear_forward's ReLU epilogue directly (no node has a ReLU).
+// Ops::linear_forward's ReLU epilogue directly (no node has a ReLU), fused
+// when fused_linear, else composed. fused_linear needs
+// LITNICE_BACKEND_FUSED_LINEAR.
 void test_projection(DeviceBackend &backend, const Ops &ops, ProjectionSlot kind,
                      bool fused_linear, const Shape4 &s, DType act, uint32_t seed,
                      bool relu = false) {
@@ -483,7 +485,8 @@ void test_projection(DeviceBackend &backend, const Ops &ops, ProjectionSlot kind
   std::unique_ptr<IOutputProjection> out_node;
   if (relu) {
     const LinearParams p = linear.params();
-    ops.linear_forward(x_buf.view(), p.compute_weight, p.bias, Epilogue::Relu, y);
+    ops.linear_forward(x_buf.view(), p.compute_weight, p.bias, Epilogue::Relu, y,
+                       fused_linear ? LinearImpl::Fused : LinearImpl::Composed);
   } else if (kind == ProjectionSlot::Qkv) {
     qkv_node = fused_linear
                    ? std::unique_ptr<IQkvProjection>(
@@ -744,7 +747,7 @@ int main(int argc, char **argv) {
     }
   }
   test_goldens(*backend, ops, argv[2]);
-  const bool has_bf16 = (backend->precision_variants() & kPrecisionVariantBf16Act) != 0;
+  const bool has_bf16 = (backend->precision_variants() & LITNICE_BACKEND_PRECISION_BF16ACT) != 0;
   for (size_t i = 0; i < shapes.size(); ++i) {
     const uint32_t seed = 200 + 10 * static_cast<uint32_t>(i);
     test_differential(*backend, ops, CoreKind::FusedInplace, shapes[i], DType::F32, seed);
@@ -752,26 +755,36 @@ int main(int argc, char **argv) {
       test_differential(*backend, ops, CoreKind::FusedInplace, shapes[i], DType::BF16, seed);
     }
   }
+  // fused_linear runs where a loaded library provides the fused linear ops.
+  const bool has_fused_linear = (ops.fused_ops() & LITNICE_BACKEND_FUSED_LINEAR) != 0;
+  std::vector<bool> linear_variants{false};
+  if (has_fused_linear) {
+    linear_variants.push_back(true);
+  } else {
+    std::cout << "[SKIP] fused_linear projections (no LITNICE_BACKEND_FUSED_LINEAR)\n";
+  }
   for (size_t i = 0; i < shapes.size(); ++i) {
     const uint32_t seed = 300 + 10 * static_cast<uint32_t>(i);
     for (ProjectionSlot kind : {ProjectionSlot::Qkv, ProjectionSlot::Output}) {
-      for (bool fused_linear : {false, true}) {
+      for (bool fused_linear : linear_variants) {
         test_projection(*backend, ops, kind, fused_linear, shapes[i], DType::F32, seed);
         if (has_bf16) {
           test_projection(*backend, ops, kind, fused_linear, shapes[i], DType::BF16, seed);
         }
       }
     }
-    test_projection(*backend, ops, ProjectionSlot::Output, true, shapes[i], DType::F32,
-                    seed + 7, true);
-    if (has_bf16) {
-      test_projection(*backend, ops, ProjectionSlot::Output, true, shapes[i], DType::BF16,
-                      seed + 7, true);
+    for (bool fused_linear : linear_variants) {
+      test_projection(*backend, ops, ProjectionSlot::Output, fused_linear, shapes[i],
+                      DType::F32, seed + 7, true);
+      if (has_bf16) {
+        test_projection(*backend, ops, ProjectionSlot::Output, fused_linear, shapes[i],
+                        DType::BF16, seed + 7, true);
+      }
     }
   }
   // The fused op needs head_dim a multiple of 8; the last shape is the
   // benchmark's head layout (head_dim 64) at a short sequence.
-  if ((ops.fused_ops() & kFusedOpCausalAttentionBf16Act) != 0) {
+  if ((ops.fused_ops() & LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_BF16ACT) != 0) {
     const std::vector<Shape4> flash_shapes{
         {2, 5, 16, 2}, {1, 7, 24, 3}, {3, 9, 64, 4}, {2, 33, 256, 4}};
     for (size_t i = 0; i < flash_shapes.size(); ++i) {

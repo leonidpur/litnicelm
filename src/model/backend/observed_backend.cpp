@@ -45,6 +45,13 @@ DeviceBackend &ObservedBackend::wrapped_backend() { return *wrapped_; }
 Device ObservedBackend::device() const { return wrapped_->device(); }
 DeviceMemoryInfo ObservedBackend::memory_info() const { return wrapped_->memory_info(); }
 uint32_t ObservedBackend::precision_variants() const { return wrapped_->precision_variants(); }
+BackendComposition ObservedBackend::composition() const {
+  return wrapped_->composition();
+}
+
+bool ObservedBackend::supports_training() const {
+  return wrapped_->supports_training();
+}
 bool ObservedBackend::supports_exec_context_iteration() const {
   return wrapped_->supports_exec_context_iteration();
 }
@@ -297,6 +304,20 @@ void ObservedBackend::causal_attention_backward(
   wrapped_->causal_attention_backward(qkv, out, dout, stats, n_heads, scale,
                                       dqkv);
 }
+void ObservedBackend::causal_attention_f32_forward(const TensorView &qkv,
+                                                   int64_t n_heads, float scale,
+                                                   TensorView &out,
+                                                   TensorView &stats) {
+  ObserverScope observed(observers_, OpId::CausalAttentionF32Forward);
+  wrapped_->causal_attention_f32_forward(qkv, n_heads, scale, out, stats);
+}
+void ObservedBackend::causal_attention_f32_backward(
+    const TensorView &qkv, const TensorView &out, const TensorView &dout,
+    const TensorView &stats, int64_t n_heads, float scale, TensorView &dqkv) {
+  ObserverScope observed(observers_, OpId::CausalAttentionF32Backward);
+  wrapped_->causal_attention_f32_backward(qkv, out, dout, stats, n_heads, scale,
+                                          dqkv);
+}
 void ObservedBackend::linear_forward(const TensorView &x, const TensorView &w,
                                      const TensorView &bias, bool relu,
                                      TensorView &out) {
@@ -356,9 +377,19 @@ void ObservedBackend::timing_mark_begin(uint32_t op_id) {
   wrapped_->timing_mark_begin(op_id);
 }
 void ObservedBackend::timing_mark_end() { wrapped_->timing_mark_end(); }
-BackendTimingReport ObservedBackend::timing_report() {
+LitniceBackendTimingReport ObservedBackend::timing_report() {
   return wrapped_->timing_report();
 }
+bool ObservedBackend::supports_test_entry() const {
+  return wrapped_->supports_test_entry();
+}
+
+void ObservedBackend::test_entry(uint32_t op,
+                                 const std::vector<const TensorView *> &tensors,
+                                 const std::vector<float> &scalars) {
+  wrapped_->test_entry(op, tensors, scalars);
+}
+
 void ObservedBackend::timing_prepare(uint64_t max_marks) {
   wrapped_->timing_prepare(max_marks);
 }

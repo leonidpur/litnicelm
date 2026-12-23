@@ -66,7 +66,7 @@ void GpuOpTimer::on_op_end(OpId op) {
 
 std::string GpuOpTimer::summary() {
   if (backend_ == nullptr) return {};
-  const BackendTimingReport report = backend_->timing_report();
+  const LitniceBackendTimingReport report = backend_->timing_report();
   if (recorded_steps_ != requested_steps_) {
     throw std::runtime_error(
         "backend profiling window incomplete: requested " +
@@ -79,15 +79,15 @@ std::string GpuOpTimer::summary() {
         std::to_string(mark_capacity_) + ", dropped " +
         std::to_string(report.dropped_marks) + " marks");
   }
-  std::vector<BackendTimingTotal> totals(
+  std::vector<LitniceBackendTimingTotal> totals(
       report.totals, report.totals + report.total_count);
   std::sort(totals.begin(), totals.end(),
-            [](const BackendTimingTotal &a, const BackendTimingTotal &b) {
+            [](const LitniceBackendTimingTotal &a, const LitniceBackendTimingTotal &b) {
               return a.total_nanoseconds > b.total_nanoseconds;
             });
 
   uint64_t operation_ns = 0;
-  for (const BackendTimingTotal &total : totals) {
+  for (const LitniceBackendTimingTotal &total : totals) {
     operation_ns += total.total_nanoseconds;
   }
   const uint64_t idle_ns = report.marked_span_nanoseconds > operation_ns
@@ -109,7 +109,7 @@ std::string GpuOpTimer::summary() {
       << " stream_mode=" << (multistream ? "multistream" : "single_stream")
       << "\n"
       << std::fixed << std::setprecision(3);
-  for (const BackendTimingTotal &total : totals) {
+  for (const LitniceBackendTimingTotal &total : totals) {
     out << "- " << op_name(static_cast<OpId>(total.op_id))
         << " total_ms=" << static_cast<double>(total.total_nanoseconds) / 1.0e6
         << " count=" << total.count;

@@ -4,7 +4,7 @@
 
 #include "precision_policy.hpp"
 
-#include "backend/backend_plugin_api.hpp"
+#include <backend_plugin_api.h>
 
 #include <litnicelm_utils/checks.hpp>
 
@@ -25,13 +25,13 @@ PrecisionPolicy PrecisionPolicy::create(const Config &cfg,
                                         uint32_t backend_variants) {
   if (cfg.precision == Precision::Bf16Mixed) {
     checker().check(CheckKind::Capability,
-                    (backend_variants & kPrecisionVariantBf16Act) != 0,
+                    (backend_variants & LITNICE_BACKEND_PRECISION_BF16ACT) != 0,
                     "PrecisionPolicy",
                     "bf16_mixed: backend has no BF16-activation (_bf16act) kernels");
     return PrecisionPolicy(kBf16Mixed);
   }
   checker().check(CheckKind::Capability,
-                  (backend_variants & kPrecisionVariantF32) != 0,
+                  (backend_variants & LITNICE_BACKEND_PRECISION_F32) != 0,
                   "PrecisionPolicy", "fp32: backend has no FP32 (_f32) kernels");
   return PrecisionPolicy(kFp32);
 }

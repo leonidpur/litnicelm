@@ -11,7 +11,7 @@
 
 // Steady-state batch time: the sum of batch_start..batch_end wall times for
 // every batch after the first warmup_steps optimizer steps of this process,
-// so one-time setup (allocation, cuDNN graph build and plan selection) is
+// so one-time setup (allocation, plan selection and the like) is
 // excluded. Inactive when warmup_steps is 0.
 class SteadyStateObserver final : public ITrainingObserver {
 public:

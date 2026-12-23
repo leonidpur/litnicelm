@@ -14,6 +14,14 @@
 // FP32 for either precision variant.
 enum class Epilogue : uint32_t { None, Relu, GeluTanh };
 
+// How a linear layer runs, chosen by the caller (model_algo.projections,
+// model_algo.ffn_linear): Composed, the GEMM and the bias / activation as
+// separate ops on every backend; Fused, the backend's fused linear ops
+// (LITNICE_BACKEND_FUSED_LINEAR, and LITNICE_BACKEND_FUSED_LINEAR_GELU for
+// GeluTanh), whose presence the caller checked at setup. A set bit alone
+// never selects Fused.
+enum class LinearImpl : uint32_t { Composed, Fused };
+
 class Ops {
 public:
   explicit Ops(DeviceBackend &device_backend);
@@ -122,11 +130,14 @@ public:
   // inverse applies the transpose rotation.
   void rotary_embedding_inplace(TensorView &x, int64_t n_heads, float base,
                                 bool inverse, int64_t first_position) const;
-  // Optional fused ops: the backend's kFusedOp* bits.
+  // Optional fused ops: the backend's LITNICE_BACKEND_FUSED_* bits.
   uint32_t fused_ops() const;
+  // The backend's generic test entry (test algos only; LITNICE_BACKEND_TEST_OP_*).
+  void test_entry(uint32_t op, const std::vector<const TensorView *> &tensors,
+                  const std::vector<float> &scalars) const;
   // qkv [B, S, 3D] (Q | K | V) -> out [B, S, D], causal softmax attention
   // per head; stats [B, H, S] F32 for backward, or empty (inference).
-  // Needs kFusedOpCausalAttentionBf16Act; qkv, out BF16.
+  // Needs LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_BF16ACT; qkv, out BF16.
   void causal_attention_forward(const TensorView &qkv, int64_t n_heads,
                                 float scale, TensorView &out,
                                 TensorView &stats) const;
@@ -135,41 +146,54 @@ public:
                                  const TensorView &dout,
                                  const TensorView &stats, int64_t n_heads,
                                  float scale, TensorView &dqkv) const;
+  // The same with every tensor F32; needs
+  // LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_F32.
+  void causal_attention_f32_forward(const TensorView &qkv, int64_t n_heads,
+                                    float scale, TensorView &out,
+                                    TensorView &stats) const;
+  void causal_attention_f32_backward(const TensorView &qkv, const TensorView &out,
+                                     const TensorView &dout,
+                                     const TensorView &stats, int64_t n_heads,
+                                     float scale, TensorView &dqkv) const;
   // out [..., out] = x [..., in] w [in, out] + bias [1, out], then the
-  // epilogue's activation. The backend's fused op (kFusedOpLinear; for
-  // GeluTanh kFusedOpLinearGelu) when it has one, else
-  // gemm_ranked_matrix_rhs and add_bias_(relu_|gelu_)rowwise.
+  // epilogue's activation. Fused: the backend's linear_forward (for GeluTanh
+  // linear_forward_gelu). Composed: gemm_ranked_matrix_rhs and
+  // add_bias_(relu_|gelu_)rowwise.
   void linear_forward(const TensorView &x, const TensorView &w,
                       const TensorView &bias, Epilogue epilogue,
-                      TensorView &out) const;
+                      TensorView &out, LinearImpl impl) const;
   // As linear_forward with an activation (Relu or GeluTanh), and aux = x w +
-  // bias, the pre-activation that linear_backward_input_act takes. GeluTanh
-  // uses the backend's fused op when it has kFusedOpLinearGelu; otherwise
-  // (and for Relu) the GEMM writes aux and an elementwise op derives out.
+  // bias, the pre-activation that linear_backward_input_act takes. Fused
+  // GeluTanh: the backend's linear_forward_gelu_aux. Otherwise (and for
+  // Relu either way) the GEMM writes aux and an elementwise op derives out.
   void linear_forward_act_aux(const TensorView &x, const TensorView &w,
                               const TensorView &bias, Epilogue epilogue,
-                              TensorView &out, TensorView &aux) const;
+                              TensorView &out, TensorView &aux,
+                              LinearImpl impl) const;
   // dx [..., in] = (dy [..., out] w^T) * act'(aux), where aux [..., in] is
   // the pre-activation linear_forward_act_aux stored when it produced this
-  // layer's input (None: no activation). GeluTanh uses the
-  // backend's fused op when it has kFusedOpLinearGelu (the product before
-  // dx's single rounding); otherwise gemm_ranked_matrix_rhs_t into dx and
-  // the activation's backward op in place (with BF16 activations, dx is
-  // then rounded twice).
+  // layer's input (None: no activation). Fused GeluTanh: the backend's
+  // linear_backward_input_dgelu (the product before dx's single rounding).
+  // Otherwise (and for Relu and None either way) gemm_ranked_matrix_rhs_t
+  // into dx and the activation's backward op in place (with BF16
+  // activations, dx is then rounded twice).
   void linear_backward_input_act(const TensorView &dy, const TensorView &w,
                                  const TensorView &aux, Epilogue epilogue,
-                                 TensorView &dx) const;
-  // dw = x^T dy, dbias = column sums of dy (overwritten). The fused op when
-  // the backend has kFusedOpLinear, else gemm_ranked_reduce_lhs_t and row_sum.
+                                 TensorView &dx, LinearImpl impl) const;
+  // dw = x^T dy, dbias = column sums of dy (overwritten). Fused: the
+  // backend's linear_backward_params. Composed: gemm_ranked_reduce_lhs_t and
+  // row_sum.
   void linear_backward_params(const TensorView &x, const TensorView &dy,
-                              TensorView &dw, TensorView &dbias) const;
+                              TensorView &dw, TensorView &dbias,
+                              LinearImpl impl) const;
   // dw += x^T dy, dbias = column sums of dy (overwritten); as
   // linear_backward_params otherwise.
   void linear_backward_params_accumulate(const TensorView &x,
                                          const TensorView &dy, TensorView &dw,
-                                         TensorView &dbias) const;
+                                         TensorView &dbias, LinearImpl impl) const;
   DeviceBackend &backend() const { return device_backend_; }
 
 private:
+  void require_fused_linear(uint32_t bit, const char *who) const;
   DeviceBackend &device_backend_;
 };

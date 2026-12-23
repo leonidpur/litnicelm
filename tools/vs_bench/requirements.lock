@@ -1,8 +1,7 @@
 # Python environment of the vs_bench PyTorch reference, pinned: python3 -m venv .venv && .venv/bin/pip install -r tools/vs_bench/requirements.lock
 # Recorded with Python 3.13.3 on x86_64 Linux. torch 2.15.0 from PyPI is the
 # CUDA 13.2 build (torch.version.cuda 13.2) with cuDNN 9.26 (nvidia-cudnn-cu13);
-# it needs an NVIDIA driver for CUDA 13.0 or newer. LitniceLM's own cuDNN is
-# separate (docs/TRY_CUDA.md).
+# it needs an NVIDIA driver for CUDA 13.0 or newer.
 cuda-bindings==13.4.4
 cuda-pathfinder==1.8.4
 cuda-toolkit==13.2.2

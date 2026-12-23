@@ -73,7 +73,7 @@ def render_gate_report(
 
 PYTORCH_RATIO_NOTE = (
     "Ratios use LitniceLM steady-state tokens/s (batches after its warm-up "
-    "optimizer steps, which cover cuDNN plan selection; older results use the "
+    "optimizer steps, which cover one-time setup; older results use the "
     "epoch differential) against PyTorch tokens/s after its warm-up steps. "
     "\"all-in\" is the gate's timed run, which also counts validation, "
     "checkpoints and one-time setup; a row marked (all-in) has no steady-state "

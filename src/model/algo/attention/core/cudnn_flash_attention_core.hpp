@@ -14,7 +14,7 @@
 
 class TrainingDiagnosticsController;
 
-// The backend's fused causal attention (kFusedOpCausalAttentionBf16Act,
+// The backend's fused causal attention (LITNICE_BACKEND_FUSED_CAUSAL_ATTENTION_BF16ACT,
 // cuDNN flash attention in the CUDA plugin): no score or weight matrices,
 // only each row's softmax log-sum-exp is kept for backward. BF16
 // activations only; the factory checks precision and backend at setup.

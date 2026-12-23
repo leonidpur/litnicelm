@@ -16,9 +16,9 @@ class TrainingDiagnosticsController;
 // The transformer layer's feed-forward network,
 //   out = act(x W1 + b1) W2 + b2,
 // with act ReLU (Epilogue::Relu) or GELU in tanh form (Epilogue::GeluTanh),
-// from Ops' linear ops only: Ops runs each as one GEMM with a fused epilogue
-// where the backend has it (cuBLASLt on CUDA) and as GEMM + elementwise ops
-// otherwise (CPU, OpenBLAS, or when cuBLASLt has no algorithm).
+// from Ops' linear ops only, as model_algo.ffn_linear chooses: gemm runs
+// each as a GEMM + elementwise ops on every backend; fused_linear as the
+// backend's fused linear ops (LinearImpl).
 //
 // Temp slices per layer: ffn.h and ffn.da; in training with GELU also ffn.a.
 //   - ReLU: h = relu(x W1 + b1) in ffn.h. Its gradient needs only the sign of
@@ -34,7 +34,7 @@ class FeedForward final : public FfnBase {
 public:
   FeedForward(int layer_index, const Config &cfg, TensorStore &tensor_store,
               const FfnParams &params, const Ops &ops, ModelRole role,
-              Epilogue activation);
+              Epilogue activation, LinearImpl linear);
 
   // x:   [B, S, D]
   // out: [B, S, D]
@@ -52,6 +52,7 @@ private:
   const Ops &ops_;
   ModelRole role_;
   Epilogue activation_;
+  LinearImpl linear_;  // model_algo.ffn_linear
   bool keep_pre_;  // GELU: backward needs the pre-activation h
   TensorView cache_x_;
   TensorView cache_h_;

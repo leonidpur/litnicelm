@@ -14,6 +14,7 @@
 #include "position_encoding/i_position_encoding.hpp"
 #include "attention/i_self_attention.hpp"
 #include "model_algo_config.hpp"
+#include "residual.hpp"
 #include "slice_request.hpp"
 
 #include <memory>
@@ -36,6 +37,9 @@ public:
   std::unique_ptr<IFFN>
   create_ffn(int layer_index, const Config &cfg, TensorStore &tensor_store,
              GradientStore *gradient_store, const Ops &ops) const;
+
+  // The layer's residual connections (model_algo.residual).
+  std::unique_ptr<IResidual> create_residual(const Ops &ops) const;
 
   std::unique_ptr<IOutputHead>
   create_output_head(const Config &cfg, TensorStore &tensor_store,

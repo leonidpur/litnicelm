@@ -64,6 +64,8 @@ const char *op_name(OpId op) {
   case OpId::LinearForwardGelu: return "linear_forward_gelu";
   case OpId::LinearForwardGeluAux: return "linear_forward_gelu_aux";
   case OpId::LinearBackwardInputDgelu: return "linear_backward_input_dgelu";
+  case OpId::CausalAttentionF32Forward: return "causal_attention_f32_forward";
+  case OpId::CausalAttentionF32Backward: return "causal_attention_f32_backward";
   case OpId::AdamwStep: return "adamw_step";
   case OpId::ReadFileToDevice: return "read_file2device";
   case OpId::Count: return "count";

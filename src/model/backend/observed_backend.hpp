@@ -87,6 +87,8 @@ public:
                              TensorView &dx) override;
   void scaled_causal_softmax_rows(const TensorView &scores, float scale,
                                   TensorView &out) override;
+  bool supports_training() const override;
+  BackendComposition composition() const override;
   bool supports_exec_context_iteration() const override;
   void start_exec_context_iteration() override;
   void finish_exec_context_iteration() override;
@@ -120,6 +122,13 @@ public:
                                  const TensorView &dout,
                                  const TensorView &stats, int64_t n_heads,
                                  float scale, TensorView &dqkv) override;
+  void causal_attention_f32_forward(const TensorView &qkv, int64_t n_heads,
+                                    float scale, TensorView &out,
+                                    TensorView &stats) override;
+  void causal_attention_f32_backward(const TensorView &qkv, const TensorView &out,
+                                     const TensorView &dout,
+                                     const TensorView &stats, int64_t n_heads,
+                                     float scale, TensorView &dqkv) override;
   void linear_forward(const TensorView &x, const TensorView &w,
                       const TensorView &bias, bool relu,
                       TensorView &out) override;
@@ -145,8 +154,11 @@ public:
                         uint64_t file_offset) override;
   void timing_mark_begin(uint32_t op_id) override;
   void timing_mark_end() override;
-  BackendTimingReport timing_report() override;
+  LitniceBackendTimingReport timing_report() override;
   void timing_prepare(uint64_t max_marks) override;
+  bool supports_test_entry() const override;
+  void test_entry(uint32_t op, const std::vector<const TensorView *> &tensors,
+                  const std::vector<float> &scalars) override;
 
 private:
   std::unique_ptr<DeviceBackend> wrapped_;
