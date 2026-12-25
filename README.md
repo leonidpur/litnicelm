@@ -457,6 +457,7 @@ src/utils/                        CLI parser and command executor
 LitniceLM is licensed under the
 [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/)
 (full text in [LICENSE](LICENSE); third-party notices in [NOTICE](NOTICE)).
+Binary plugins on the Releases page are licensed separately; each release includes its license.
 
 In plain words, you may use, study, modify and share it for noncommercial
 purposes: personal projects, research, education and hobby use. The license
