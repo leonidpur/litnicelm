@@ -4,6 +4,7 @@
 
 """LitniceLM configuration, subprocess, and profiler adapter."""
 
+import os
 import re
 import subprocess
 import tempfile
@@ -73,6 +74,8 @@ def _yaml_value(value: object) -> str:
         return rendered
     if isinstance(value, Path):
         return f'"{value}"'
+    if isinstance(value, tuple):
+        return "[" + ", ".join(_yaml_value(item) for item in value) + "]"
     return str(value)
 
 
@@ -148,7 +151,9 @@ class LitniceLMEngine(Engine):
                 attention_mode,
                 {"attention_mode": attention_mode},
             )
-            for attention_mode in self.attention_modes(spec)
+            for attention_mode in (
+                spec.litnicelm.modes_for(precision) or self.attention_modes(spec)
+            )
             if self._runs_in(attention_mode, precision)
             and self._backend_runs(spec, precision, attention_mode)
         )
@@ -201,7 +206,9 @@ class LitniceLMEngine(Engine):
                 "--epochs",
                 "1",
             ]
-            output = run_sampled_process(command, REPOSITORY).output
+            output = run_sampled_process(
+                command, REPOSITORY, env=self._environment(spec)
+            ).output
 
         header = re.search(
             r"backend operations: window_skip_batches=(\d+) "
@@ -291,6 +298,14 @@ class LitniceLMEngine(Engine):
             f"request precisions: {', '.join(precisions)}",
             "expand LitniceLM attention modes: "
             + ", ".join(self.attention_modes(spec)),
+        ) + tuple(
+            f"{precision} measures only: {', '.join(modes)}"
+            for precision, modes in spec.litnicelm.attention_modes_by_precision
+        ) + tuple(
+            f"backend overlay: {overlay}" for overlay in spec.litnicelm.backend_overlays
+        ) + tuple(
+            f"LitniceLM processes only, LD_LIBRARY_PATH prepended: {path}"
+            for path in spec.litnicelm.library_path
         ) + native + adapter
 
     def attention_modes(self, spec: ComparisonSpec) -> tuple[str, ...]:
@@ -386,6 +401,7 @@ class LitniceLMEngine(Engine):
             completed = subprocess.run(
                 [str(self.binary), "inspect", "--config", str(config)],
                 cwd=REPOSITORY,
+                env=self._environment(spec),
                 capture_output=True,
                 text=True,
                 check=False,
@@ -395,6 +411,20 @@ class LitniceLMEngine(Engine):
             print(f"LitniceLM {precision} {attention_mode}: not measured ({refusal})")
         cache[(precision, attention_mode)] = not refusal
         return not refusal
+
+    @staticmethod
+    def _environment(spec: ComparisonSpec) -> dict[str, str] | None:
+        """The LitniceLM child environment: this process's, with
+        spec.litnicelm.library_path prepended to LD_LIBRARY_PATH; None (inherit)
+        when no directory is given."""
+        if not spec.litnicelm.library_path:
+            return None
+        existing = os.environ.get("LD_LIBRARY_PATH", "")
+        directories = [str(path) for path in spec.litnicelm.library_path]
+        return {
+            **os.environ,
+            "LD_LIBRARY_PATH": ":".join(directories + ([existing] if existing else [])),
+        }
 
     @property
     def binary(self) -> Path:
@@ -454,6 +484,10 @@ class LitniceLMEngine(Engine):
                 continue
             section, separator, key = dotted.partition(".")
             text = _set_key(text, section if separator else None, key or section, value)
+        if spec.litnicelm.backend_overlays:
+            text = _set_key(
+                text, "backend", "overlays", tuple(spec.litnicelm.backend_overlays)
+            )
         if attention_mode.startswith("preset:"):
             # The preset chooses attention and projections; the keys it
             # replaces must stay at their defaults.
@@ -600,7 +634,9 @@ class LitniceLMEngine(Engine):
                 "--epochs",
                 str(epochs or ADAPTER_PARAMS["benchmark.epochs"]),
             ]
-            measured = run_sampled_process(command, REPOSITORY)
+            measured = run_sampled_process(
+                command, REPOSITORY, env=self._environment(spec)
+            )
             measured.gpu.verify_clock(
                 spec.environment.clock_mhz,
                 f"LitniceLM precision={precision} attention_mode={attention_mode}",

@@ -5,7 +5,9 @@
 """Software versions and host/GPU power state recorded with every result."""
 
 from functools import lru_cache
+import hashlib
 import importlib.metadata
+import json
 import os
 from pathlib import Path
 import platform
@@ -96,6 +98,34 @@ def software_versions() -> dict[str, object]:
         "pytorch": _torch_versions(),
         "litnicelm_build": _litnicelm_build_versions(),
     }
+
+
+def backend_overlay_identity(overlays: tuple[Path, ...]) -> list[dict[str, object]]:
+    """File, sha256, and (from a manifest.json next to it) plugin name and
+    version of each backend overlay. A manifest whose sha256 differs from
+    the file's is an error: the overlay is not the released one."""
+    identities = []
+    for overlay in overlays:
+        path = Path(overlay)
+        sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+        identity: dict[str, object] = {
+            "file": path.name,
+            "sha256": sha256,
+            "plugin": UNAVAILABLE,
+            "version": UNAVAILABLE,
+        }
+        manifest_path = path.with_name("manifest.json")
+        if manifest_path.exists():
+            manifest = json.loads(manifest_path.read_text())
+            if manifest.get("file") == path.name:
+                if manifest.get("sha256") != sha256:
+                    raise RuntimeError(
+                        f"{path}: sha256 {sha256} differs from {manifest_path}"
+                    )
+                identity["plugin"] = manifest.get("plugin", UNAVAILABLE)
+                identity["version"] = manifest.get("version", UNAVAILABLE)
+        identities.append(identity)
+    return identities
 
 
 def inductor_cache_state() -> dict[str, object]:

@@ -12,7 +12,7 @@ import subprocess
 import sys
 from typing import Sequence
 
-from ..measure.environment import power_state, software_versions
+from ..measure.environment import backend_overlay_identity, power_state, software_versions
 from ..spec import ComparisonSpec
 from ..verticals.base import VerticalResult
 
@@ -62,6 +62,7 @@ def write_json(
             ),
             "raw_logs": str(raw_log_directory),
             "versions": software_versions(),
+            "backend_overlays": backend_overlay_identity(spec.litnicelm.backend_overlays),
             "state_at_write": power_state(),
         },
         "verticals": [

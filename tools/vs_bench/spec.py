@@ -89,6 +89,21 @@ class LitniceLMSettings:
     # Optimizer steps excluded from the [SteadyState] timing, like PyTorch's
     # benchmark_warmup_steps; the first covers one-time setup.
     steady_state_warmup_steps: int = 5
+    # Backend overlay libraries (backend.overlays), in load order. Each may
+    # have the release's manifest.json next to it; its name, version and
+    # sha256 are recorded with the results.
+    backend_overlays: tuple[Path, ...] = ()
+    # Directories prepended to LD_LIBRARY_PATH of the LitniceLM processes
+    # only (e.g. for libraries an overlay needs); the PyTorch workers keep
+    # their own environment.
+    library_path: tuple[Path, ...] = ()
+    # (precision, attention modes) pairs: for a listed precision only these
+    # modes are measured, instead of attention_modes.
+    attention_modes_by_precision: tuple[tuple[str, tuple[str, ...]], ...] = ()
+
+    def modes_for(self, precision: str) -> tuple[str, ...]:
+        """The modes listed for this precision, or () when none are."""
+        return dict(self.attention_modes_by_precision).get(precision, ())
 
 
 @dataclass(frozen=True)

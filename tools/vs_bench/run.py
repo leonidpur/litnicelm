@@ -6,6 +6,8 @@
 """Run the hard-coded LitniceLM comparison specification."""
 
 from datetime import date
+import os
+from pathlib import Path
 from common.work_root import work_root
 
 from .engines.litnicelm import LitniceLMEngine
@@ -28,6 +30,38 @@ from .spec import (
 from .verticals.parity import ParityVertical
 from .verticals.train_speed import TrainSpeedVertical
 from .verticals.base import VerticalResult
+
+
+# LITNICELM_BENCH_OVERLAY: a backend overlay library (e.g. a downloaded
+# release asset, with its manifest.json next to it), loaded through
+# backend.overlays. With it, the LitniceLM rows are the presets an overlay may
+# add ops for: portable_fused in fp32, max_fused in bf16.
+# LITNICELM_BENCH_LIBRARY_PATH: directories (colon-separated) prepended to
+# LD_LIBRARY_PATH of the LitniceLM processes only, for the libraries the
+# overlay's release manifest lists; the PyTorch workers are not affected.
+OVERLAY_ATTENTION_MODES = (
+    ("fp32", ("preset:portable_fused",)),
+    ("bf16", ("preset:max_fused",)),
+)
+
+
+def _litnicelm_settings() -> LitniceLMSettings:
+    overlay = os.environ.get("LITNICELM_BENCH_OVERLAY")
+    if not overlay:
+        return LitniceLMSettings()
+    path = Path(overlay).resolve()
+    if not path.is_file():
+        raise SystemExit(f"LITNICELM_BENCH_OVERLAY: no file {path}")
+    library_path = tuple(
+        Path(directory).resolve()
+        for directory in os.environ.get("LITNICELM_BENCH_LIBRARY_PATH", "").split(":")
+        if directory
+    )
+    return LitniceLMSettings(
+        backend_overlays=(path,),
+        attention_modes_by_precision=OVERLAY_ATTENTION_MODES,
+        library_path=library_path,
+    )
 
 
 SPEC = ComparisonSpec(
@@ -78,7 +112,7 @@ SPEC = ComparisonSpec(
         # noise but fails a variant that trains a different model.
         equivalence_loss_tolerance=0.02,
     ),
-    litnicelm=LitniceLMSettings(),
+    litnicelm=_litnicelm_settings(),
 )
 
 RAW_LOG_ROOT = work_root() / "bench"

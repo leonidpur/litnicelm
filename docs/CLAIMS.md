@@ -2,9 +2,10 @@
 
 Every public statement about LitniceLM should be traceable to a precise entry
 here. Each entry records its conditions, verification basis, evidence, and a
-reproduction command. Only claims that can be reproduced from this repository
-alone are entered here; results that need separately distributed plugins are
-not claims (they may appear as labelled illustrations). Speed and memory entries (C6-C10) come from one
+reproduction command. Claims are reproduced from this repository alone,
+except entries labelled "with a release overlay" (C33): those also need the
+named asset from this repository's Releases page, identified by its sha256.
+Speed and memory entries (C6-C10) come from one
 locked-clock publication run; each lists its evidence.
 
 **Command syntax (2026-12-16).** The reproduce commands and config keys below
@@ -1155,3 +1156,78 @@ These entries back [REASONING_WORLD.md](REASONING_WORLD.md).
     $LITNICELM_WORK_ROOT/tinystories/tinystories-v2-spm4096/spm.vocab $V/greedy_parity_fp32.json 200 \
     "$V/prompt_1.bin:$(cat $V/prompt_1.txt)" "$V/prompt_2.bin:Once upon a time"
   ```
+
+## C33: Training throughput with the accel 0.1.0 release overlay
+
+- **With a release overlay:** the backend overlay library (`.so`) of the
+  release
+  [`accel-v0.1.0`](https://github.com/leonidpur/litnicelm/releases/tag/accel-v0.1.0)
+  (sha256 `9c4f2be1d08cbc8fc79fb8e437ad12c63370e26698cf7a97435cc6e21462c543`),
+  loaded through `backend.overlays`. It is licensed separately (its
+  release's LICENSE).
+- **Claim:** With that overlay, LitniceLM trains at 121,531 tokens/s in FP32
+  (`preset:portable_fused`): 1.04× the best compiled PyTorch mode
+  (`max-autotune`, 117,229) and 1.14× best eager PyTorch (loss read at end,
+  106,146). In BF16 (`preset:max_fused`) it trains at 336,107 tokens/s: on
+  par with the best compiled PyTorch mode (`max-autotune`, 336,038; 1.00×)
+  and 2.51× best eager PyTorch (133,979).
+- **Conditions:** The C6-C10 shared conditions, except:
+  - Run `run_223025` (2026-12-25). LitniceLM is a Release build of git
+    96c5f0f plus that day's uncommitted `tools/vs_bench` changes, which add
+    the overlay settings (`git_dirty: true`).
+  - Only these two LitniceLM rows were measured. PyTorch ran every mode, as in
+    the shared conditions.
+  - Ranges over 3 processes:
+    - FP32: LitniceLM 121,324–121,583; PyTorch `max-autotune`
+      117,085–117,362. The ranges do not overlap.
+    - BF16: LitniceLM 335,975–336,635; PyTorch `max-autotune`
+      327,864–338,523. The ranges overlap, so no lead is claimed.
+  - PyTorch BF16 `max-autotune` is 1.9% above its `run_005655` figure
+    (329,910). PyTorch's other best rows (FP32 `max-autotune`, both eager rows
+    read at end) are within 0.2% of their `run_005655` figures.
+  - Peak GPU memory per process (as C8): BF16 258 MiB vs PyTorch best
+    compiled 340 MiB (0.76×); FP32 350 vs 356 MiB (0.98×).
+  - MFU (C9 formula): 28.3% FP32 and 39.2% BF16; PyTorch best compiled 27.3%
+    and 39.2%.
+  - Every process ran at 1500 MHz with no host-state flag.
+  - Final training losses are within 0.02 of LitniceLM's (LitniceLM
+    3.6205–3.6214, PyTorch 3.6171–3.6178).
+  - LitniceLM's steady-state figure agrees within 0.5% with the epoch
+    differential in both rows.
+- **Standard:** as C6.
+- **Evidence:** [`run_223025_results.json`](../evidence/run_223025_results.json):
+  spec, environment with versions and `backend_overlays` (file, sha256,
+  plugin name and version), and every measured row. The per-process logs
+  and PyTorch request files are kept outside the repository with the raw
+  benchmark data.
+- **Reproduce (with a release overlay):** the C6 setup
+  ([COMPARISON.md](COMPARISON.md#reproduce)), then download and check the
+  asset, and run vs_bench with it. The libraries listed in the release
+  manifest (`manifest.json`, `needed`) must be found by the loader. Directories
+  given in `LITNICELM_BENCH_LIBRARY_PATH` are added for the LitniceLM
+  processes only; the PyTorch workers keep their own environment.
+
+  ```bash
+  mkdir -p "$LITNICELM_WORK_ROOT/downloads/accel-v0.1.0"
+  cd "$LITNICELM_WORK_ROOT/downloads/accel-v0.1.0"
+  gh release download accel-v0.1.0 --repo leonidpur/litnicelm
+  sha256sum -c ./*.so.sha256
+  cd <repository>/tools
+  LITNICELM_BENCH_OVERLAY="$(ls "$LITNICELM_WORK_ROOT"/downloads/accel-v0.1.0/*.so)" \
+  LITNICELM_BENCH_LIBRARY_PATH=<directories of the libraries listed in the release manifest> \
+    ../.venv/bin/python -m vs_bench
+  ```
+
+## C34: BF16 training throughput, this repository alone
+
+- **Claim:** In BF16, LitniceLM `fused_inplace` trains at 215,091 tokens/s:
+  0.65× the best compiled PyTorch mode (`max-autotune`, 329,910) and 1.60×
+  best eager PyTorch (loss read at end, 134,166). The experimental
+  `fused_inplace_multistream` trains at 223,282: 0.68× and 1.66×.
+- **Conditions:** The C6-C10 shared conditions (run `run_005655`). Ranges
+  over 3 processes: `fused_inplace` 215,091–215,146,
+  `fused_inplace_multistream` 223,282–223,340; PyTorch `max-autotune`
+  329,126–330,015, eager (loss read at end) 132,131–135,875. No range
+  overlaps another.
+- **Standard:** as C6.
+- **Evidence and reproduce:** shared conditions above.

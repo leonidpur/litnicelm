@@ -12,6 +12,15 @@ python3 -m vs_bench
 The comparison is configured by the `SPEC` instance at the top of `run.py`.
 There is intentionally no command-line interface.
 
+`LITNICELM_BENCH_OVERLAY=<path to an overlay .so>` loads that backend overlay
+(`backend.overlays`) and measures the LitniceLM rows `preset:portable_fused`
+(fp32) and `preset:max_fused` (bf16) only. The results JSON records the
+overlay's file and sha256, and its plugin name and version from a release
+`manifest.json` next to it (a manifest whose sha256 differs stops the run).
+`LITNICELM_BENCH_LIBRARY_PATH=<dir>[:<dir>...]` prepends directories to
+`LD_LIBRARY_PATH` of the LitniceLM processes only, for the libraries listed in
+the release manifest; the PyTorch workers keep their own environment.
+
 The runner locks the GPU at 1500 MHz with `sudo -n /usr/bin/nvidia-smi`,
 verifies the sampled clock under load, and resets it on exit. It never opens a
 password prompt. If permission is unavailable, it stops before training and

@@ -89,6 +89,18 @@ op no loaded backend provides are listed by the run as "not measured".
   while FP32 and the CUDA-graph modes did not move. Every process here
   records AC power, platform profile and CPU policy.
 
+**With the optional accel backend overlay (release).** A separate
+locked-clock run (`run_223025`, 2026-12-25) loaded the release asset
+[`accel-v0.1.0`](https://github.com/leonidpur/litnicelm/releases/tag/accel-v0.1.0)
+(a separately licensed binary). The ratios are against that run's own
+PyTorch rows (BF16 best compiled `max-autotune` 336,038, eager at end
+133,979). Results:
+[`run_223025_results.json`](../evidence/run_223025_results.json); claim C33.
+
+| precision | engine | variant | loss read | tokens/s | range (3 processes) | vs best compiled PyTorch | vs best eager PyTorch | MFU |
+|---|---|---|---|---:|---|---:|---:|---:|
+| bf16 | LitniceLM + accel overlay 0.1.0 | `max_fused` | every batch | 336,107 | 335,975–336,635 | 1.00× (on par) | 2.51× | 39.2% |
+
 ### Fusion ladder
 
 Each LitniceLM variant adds one step to the previous one. Projections and

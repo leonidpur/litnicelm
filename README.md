@@ -14,6 +14,28 @@ the repository.
 license; contact [purgalin.dev@gmail.com](mailto:purgalin.dev@gmail.com). See
 [License and commercial use](#license-and-commercial-use).
 
+## Speed vs PyTorch
+
+Training throughput against PyTorch 2.15 on the same model, data and
+optimizer: an RTX 4070 Laptop GPU with the SM clock locked at 1500 MHz, a
+4-layer, d_model 256 model, batches of 1024 tokens, and the median of 3
+processes. PyTorch is measured eager and with `torch.compile` in every mode;
+the best mode of each is taken.
+
+| precision | LitniceLM | tokens/s | vs best compiled PyTorch | vs best eager PyTorch |
+|---|---|---:|---:|---:|
+| FP32 | `fused_inplace` | 117,077 | 1.00× (on par) | 1.10× |
+| FP32 | `fused_inplace_multistream` (experimental) | 120,099 | 1.03× | 1.13× |
+| BF16 | `fused_inplace` | 215,091 | 0.65× | 1.60× |
+| BF16 | `max_fused`, with the optional accel backend overlay ([Releases](https://github.com/leonidpur/litnicelm/releases/tag/accel-v0.1.0)) | 336,107 | 1.00× (on par) | 2.51× |
+
+The overlay row is a separate run with its own PyTorch measurements. The
+overlay is a separately licensed binary; all other rows use this repository
+alone. Conditions, ranges and evidence:
+[docs/COMPARISON.md](docs/COMPARISON.md#speed) and
+[docs/CLAIMS.md](docs/CLAIMS.md) (FP32 rows C6, BF16 `fused_inplace` C34,
+overlay row C33; fusion ladder C10).
+
 ## Features
 
 - CMake-based C++17 build.

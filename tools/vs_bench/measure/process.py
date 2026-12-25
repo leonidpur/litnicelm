@@ -74,9 +74,13 @@ class ProcessMeasurement:
 
 
 def run_sampled_process(
-    command: list[str], cwd: Path, input_text: str | None = None
+    command: list[str],
+    cwd: Path,
+    input_text: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> ProcessMeasurement:
-    """Launch one fresh child, sample its PID, and capture combined output."""
+    """Launch one fresh child, sample its PID, and capture combined output.
+    `env` replaces the child's environment when given."""
     print(f"\033[32m$ {shlex.join(command)}\033[0m", file=sys.stderr, flush=True)
     host_state = host_power_state()
     start = time.perf_counter()
@@ -88,6 +92,7 @@ def run_sampled_process(
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            env=env,
         )
         sampler.process_id = process.pid
         output, _ = process.communicate(input=input_text)
